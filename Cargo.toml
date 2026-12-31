@@ -53,7 +53,7 @@ flate2 = "1"
 base64 = "0.23"
 getrandom = "0.4"
 qrcode = { version = "0.14", default-features = false }
-if-addrs = "0.14"
+if-addrs = "0.16"
 ring = "0.17"
 
 [dependencies.sys-locale]
