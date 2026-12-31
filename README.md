@@ -34,23 +34,23 @@
 > OpenWave for Android shares the upstream Rust core (base: OpenWave **0.2.7**, MIT OR
 > Apache-2.0) and adds the Android app, Desktop → Android sync, PC-audio downloads and on-device
 > diagnostics. Current status: **Android — Beta** and **Windows Desktop Companion — Experimental
-> Beta**, version **`0.2.9-beta.3`** (versionCode `20903`), Android 8.0+ (`minSdk 26`),
+> Beta**, version **`0.2.9-beta.4`** (versionCode `20904`), Android 8.0+ (`minSdk 26`),
 > **arm64-v8a only**, application ID `app.openwave.player`. There is no Google Play release.
 
 ## Download
 
-Current release: **[OpenWave for Android 0.2.9-beta.3 — closed beta](https://github.com/agapovpavel387-code/openwave-android/releases/tag/android-v0.2.9-beta.3)** (GitHub pre-release).
+Current release: **[OpenWave for Android 0.2.9-beta.4 — closed beta](https://github.com/agapovpavel387-code/openwave-android/releases/tag/android-v0.2.9-beta.4)** (GitHub pre-release).
 
 | Platform / artifact | Download |
 |---|---|
-| **OpenWave Android — Beta** · Android 8+ · arm64-v8a · first-beta bundle (APK + Russian tester guide + scripts + checksums) | [`OpenWave-Android-0.2.9-beta.3-first-beta.zip`](https://github.com/agapovpavel387-code/openwave-android/releases/download/android-v0.2.9-beta.3/OpenWave-Android-0.2.9-beta.3-first-beta.zip) |
-| **OpenWave Android — Beta** · Android 8+ · arm64-v8a · standalone APK | [`OpenWave-Android-0.2.9-beta.3-arm64-v8a-release.apk`](https://github.com/agapovpavel387-code/openwave-android/releases/download/android-v0.2.9-beta.3/OpenWave-Android-0.2.9-beta.3-arm64-v8a-release.apk) |
-| **OpenWave Windows Desktop Companion — Experimental Beta** · Windows 10/11 · x64 · portable, unsigned | [`OpenWave-Windows-Desktop-Companion-0.2.9-beta.3-x64-portable.zip`](https://github.com/agapovpavel387-code/openwave-android/releases/download/android-v0.2.9-beta.3/OpenWave-Windows-Desktop-Companion-0.2.9-beta.3-x64-portable.zip) |
-| Checksums for all release assets | [`SHA256SUMS`](https://github.com/agapovpavel387-code/openwave-android/releases/download/android-v0.2.9-beta.3/SHA256SUMS) |
+| **OpenWave Android — Beta** · Android 8+ · arm64-v8a · first-beta bundle (APK + Russian tester guide + scripts + checksums) | [`OpenWave-Android-0.2.9-beta.4-first-beta.zip`](https://github.com/agapovpavel387-code/openwave-android/releases/download/android-v0.2.9-beta.4/OpenWave-Android-0.2.9-beta.4-first-beta.zip) |
+| **OpenWave Android — Beta** · Android 8+ · arm64-v8a · standalone APK | [`OpenWave-Android-0.2.9-beta.4-arm64-v8a-release.apk`](https://github.com/agapovpavel387-code/openwave-android/releases/download/android-v0.2.9-beta.4/OpenWave-Android-0.2.9-beta.4-arm64-v8a-release.apk) |
+| **OpenWave Windows Desktop Companion — Experimental Beta** · Windows 10/11 · x64 · portable, unsigned | [`OpenWave-Windows-Desktop-Companion-0.2.9-beta.4-x64-portable.zip`](https://github.com/agapovpavel387-code/openwave-android/releases/download/android-v0.2.9-beta.4/OpenWave-Windows-Desktop-Companion-0.2.9-beta.4-x64-portable.zip) |
+| Checksums for all release assets | [`SHA256SUMS`](https://github.com/agapovpavel387-code/openwave-android/releases/download/android-v0.2.9-beta.4/SHA256SUMS) |
 
-- **OpenWave Android — Beta (APK)** — `23 542 600` bytes, SHA-256
-  `a8630f1222d3eb59704d032c6e925c3d8c590fdf52c092920a09795faf390451`, build reference
-  `b526386d4b0a` (public code commit; the docs/release commit may be newer), signed with the
+- **OpenWave Android — Beta (APK)** — `23 562 012` bytes, SHA-256
+  `34b8531e65c0ad34a2802baf29e4f77cb97e44576f132d56701a87fe5de5c7df`, build reference
+  `af05fdb12d3a` (public code commit; the docs/release commit may be newer), signed with the
   project's fixed beta release key (`CN=OpenWave Beta`, V2 signature). **Not published through
   Google Play.**
 - **Android bundle zip** — SHA-256 is in the release's `SHA256SUMS`; the archive contains the APK,
@@ -67,7 +67,7 @@ Current release: **[OpenWave for Android 0.2.9-beta.3 — closed beta](https://g
 > The Windows Desktop Companion is intentionally labelled **Experimental Beta**: it is not built
 > with the upstream Windows installer, is unsigned, is Windows-x64-only, and is not self-updating.
 > Upstream OpenWave's macOS and Linux builds are not republished here. Desktop and Android must
-> use compatible protocol versions: beta.3 (0.2.9-beta.3) Android pairs with the 0.2.9-beta.3
+> use compatible protocol versions: beta.4 (0.2.9-beta.4) Android pairs with the 0.2.9-beta.4
 > Desktop companion (Sync Protocol v1). A stable upstream OpenWave desktop build cannot sync with
 > this Android app.
 
@@ -192,7 +192,7 @@ The Android beta's sync and PC-audio features need the Desktop companion from **
 release — upstream OpenWave 0.2.7 does not have `src/sync/` or the discovery beacon. This companion
 is an **Experimental Beta** and is not an official upstream OpenWave release.
 
-1. Download `OpenWave-Windows-Desktop-Companion-0.2.9-beta.3-x64-portable.zip` and extract it
+1. Download `OpenWave-Windows-Desktop-Companion-0.2.9-beta.4-x64-portable.zip` and extract it
    anywhere.
 2. Run `openwave.exe`. The build is unsigned: if SmartScreen warns, choose **More info → Run
    anyway** only after checking the file against `SHA256SUMS`.
@@ -236,8 +236,8 @@ auto-discovery fails silently (`discovery_listen_failed` in the log) while QR/li
   (Play Protect / Samsung Auto Blocker may warn); the Desktop companion is an unsigned
   Experimental Beta (SmartScreen may warn). No Google Play, no Windows installer, no macOS/Linux
   companion builds.
-- **Compatible versions required.** Beta.3 (0.2.9-beta.3) Android must be paired with the
-  0.2.9-beta.3 Desktop companion; sync uses Sync Protocol v1. A different/upstream desktop build
+- **Compatible versions required.** Beta.4 (0.2.9-beta.4) Android must be paired with the
+  0.2.9-beta.4 Desktop companion; sync uses Sync Protocol v1. A different/upstream desktop build
   has no sync host.
 - **One-way sync.** Desktop → Android only; playlists/likes/history created only on Android are
   not sent back to the PC.
@@ -249,15 +249,16 @@ auto-discovery fails silently (`discovery_listen_failed` in the log) while QR/li
   UI note states that the token is in both the QR code and the beacon. The Android UDP listener
   runs for the app's lifetime (idle wait only, no periodic poll timer); if port `41286` is
   occupied, auto-discovery fails silently and QR/link fallback remains available.
-- **Background playback / lock-screen (0.2.9-beta.2+, hardened in 0.2.9-beta.3).** Automatic
-  next-track transitions and lock-screen/notification Next/Previous are handled by raw tokio
+- **Background playback / lock-screen (0.2.9-beta.2+, hardened in 0.2.9-beta.3/0.2.9-beta.4).**
+  Automatic next-track transitions and lock-screen/notification Next/Previous are handled by raw tokio
   workers independent of the Dioxus/WebView scheduler (which pauses with the Activity); fixed and
   verified on device in `0.2.9-beta.2` (the `0.2.9-beta.1` pre-release had a known issue where
   playback stopped at the track boundary on a locked screen). `0.2.9-beta.3` serializes all
   controller mutations across UI/background threads, adds dead-UI fallback/rebinding and removes
   full-queue cloning from position ticks. Short transition wake/Wi-Fi locks are released on
   `load`/`play` and on a 45 s timeout; Wave refill, radio and sleep-timer tasks share the raw
-  runtime.
+  runtime. `0.2.9-beta.4` makes Wave mood changes switch immediately and rebuilds mobile touch
+  gestures (swipe up/down fullscreen plus horizontal next/previous track swipes).
 - **Background battery policy (0.2.9-beta.1+).** The download foreground service and its
   wake/Wi-Fi locks are held only while a transfer is running; waiting-for-PC queues are probed
   only while the app is in the foreground with exponential backoff. The visualizer runs only in
@@ -305,8 +306,8 @@ layout, sync details and the beacon/spoofing limitations are in [docs/PRIVACY.md
 
    The script finds `adb`, prints the APK SHA-256, installs with `adb install -r` and gives
    actionable errors. On the phone, enable Developer options → USB debugging and authorize the PC.
-6. Check **Settings → About**: it should show `0.2.9-beta.3` and the build commit
-   `b526386d4b0a` (the public code commit the APK was built from; the docs/release commit may be
+6. Check **Settings → About**: it should show `0.2.9-beta.4` and the build commit
+   `af05fdb12d3a` (the public code commit the APK was built from; the docs/release commit may be
    newer).
 
 ### Windows Desktop Companion — Experimental Beta
@@ -384,8 +385,8 @@ publisher. Verify the SHA-256 against `SHA256SUMS` and use the install steps abo
 <summary><b>Does sync work with the official upstream desktop app?</b></summary>
 No. Upstream OpenWave 0.2.7 has no sync host, discovery beacon or media server. Use the OpenWave
 Windows Desktop Companion — Experimental Beta from this repository's release. Both devices must be
-on the same trusted LAN, must use compatible protocol versions (beta.3 / 0.2.9-beta.3 Android
-+ 0.2.9-beta.3 companion), and the Desktop sync window must stay open.
+on the same trusted LAN, must use compatible protocol versions (beta.4 / 0.2.9-beta.4 Android
++ 0.2.9-beta.4 companion), and the Desktop sync window must stay open.
 </details>
 
 <details>

@@ -1,6 +1,6 @@
 # OpenWave — локальная диагностика: логи, debug-режим и баг-репорты
 
-Версия: **0.2.9-beta.3** (versionCode `20903`), applicationId `app.openwave.player`.
+Версия: **0.2.9-beta.4** (versionCode `20904`), applicationId `app.openwave.player`.
 Документ описывает локальный логгер Desktop/Android, простой debug-режим на телефоне и
 генератор баг-репортов. Ничего не отправляется в сеть автоматически: все данные остаются на
 устройстве, пока пользователь сам не сохранит/не экспортирует отчёт.
@@ -194,7 +194,24 @@ apply_done (ack_ok=true)`. В баг-репорте телефона после 
   package_bytes=31520268) → pair_request → pair_waiting_confirmation → pair_confirmed →
   package_delivered → ack_request` через loopback-туннель.
 
-## Сборка 0.2.9-beta.3
+## Сборка 0.2.9-beta.4
+
+- APK: `OpenWave-Android-0.2.9-beta.4-arm64-v8a-release.apk` (asset релиза; локально — `dist/`)
+- Размер: 23 562 012 байт (22.47 МБ), только `arm64-v8a`
+- SHA-256: `34b8531e65c0ad34a2802baf29e4f77cb97e44576f132d56701a87fe5de5c7df`
+- Build reference: `af05fdb12d3a` (публичный коммит кода; docs/release-коммит может быть новее)
+- Комплект рассылки: `OpenWave-Android-0.2.9-beta.4-first-beta.zip` (asset релиза; SHA-256 — в
+  `SHA256SUMS` релиза)
+- Подпись V2: `CN=OpenWave Beta`, SHA-256 `a151114523d94df992e798a972212b89e502aed08fd0a63bb231ae0649bd2b4f`
+- Изменения: «Волна» — мгновенная смена волны при изменении настроения (`wave_retune` →
+  `wave_play reason=retune`), подбор от поиска под настроение/энергию и radio от подходящих
+  исполнителей, локальный fallback только при пустом каталоге и без PC-заглушек, блок «Как
+  собирается волна» в шторке, диагностика `wave_start/fetch/play/retune/refill/error`;
+  мобильные свайпы переписаны на touchmove/touchcancel с direction-lock и `touch-action`
+  (вверх/вниз полноэкранного плеера и влево/вправо next/previous). `cargo test`: **326 passed,
+  0 failed, 2 ignored**.
+
+## Предыдущая сборка 0.2.9-beta.3
 
 > **Примечание для публичного репозитория.** Хеши коммитов в разделах о сборках относятся к
 > приватной истории разработки (`master`) и не входят в публичный `main`; сборки beta.1–beta.5
