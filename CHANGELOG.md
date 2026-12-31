@@ -7,6 +7,34 @@ the upstream OpenWave desktop changelog for the shared 0.2.7 baseline. The forma
 
 ## [Unreleased]
 
+### Changed (0.2.9-beta.1 — beta.7 hotfixes, planned)
+
+- **Diagnostics (area 1):** bug reports now include independent 128 KiB tails of Rust
+  `openwave.log` and Kotlin `android.log` (with `.1..3` rotations; buffered Kotlin writes), so a
+  noisy Kotlin log can no longer hide Rust playback/sync events. Added `app_state` platform
+  snapshot (Activity foreground state, playback/download service state, wake/Wi-Fi/transition
+  locks, visualizer, queue), events for `ended`, media keys, `load_start/resolved/failed`,
+  `advance`, lock acquire/release, visualizer start/release and activity lifecycle; removed
+  high-frequency INFO `platformCall` spam for `downloadService`/`freeSpace`/`appState`.
+- **Background / lock screen (area 2):** `OpenWavePlaybackService` takes a 45 s partial-WakeLock +
+  Wi-Fi lock from `ended` / media-key next/prev until `load`/`play`/error (logged acquire/release),
+  logs playback state transitions and media-key delivery/application, and runs the UI position
+  tick only in the foreground at 1 Hz (was 4 Hz even in the background).
+- **Battery (area 3):** `OpenWaveDownloadService` holds wake/Wi-Fi locks only while a transfer is
+  actually `running` (10 min wake-lock timeout renewed by progress), uses plain `WIFI_MODE_FULL`
+  instead of low-latency, uses no locks for `queued`/`waiting`/`paused`, and stops foreground +
+  locks when waiting/paused/stopped; added notification Pause/Cancel actions routed to Rust via
+  JNI. Replaced the 250 ms `watch_android` and 120 ms mobile Back/keyboard polling loops with
+  event-driven notifications; PC probing for a waiting queue happens only in the foreground with
+  exponential backoff (5 s → 60 s); idle UDP discovery waits on the socket without a timer;
+  visualizer runs only in the foreground while playing and is released on pause/background;
+  large queues show a size/time/charger hint.
+- **Sync backlog (area 4):** `sync.desktop.security_note` corrected in all 15 locales (QR + UDP
+  beacon token disclosure); Desktop SAS confirmation shows the host IP.
+- **Wave P1/P2/P3:** listen-together guest deactivates Wave before replacing the host queue;
+  retune after an ended queue advances to the new track instead of leaving Play dead; energy
+  keyword duplicates removed and inactive-restart documented.
+
 ### Added (Wave — endless mood radio)
 
 - **Wave** card on Home and tuning sheet: seven mood/colour presets, energy and familiarity
