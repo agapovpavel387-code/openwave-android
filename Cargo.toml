@@ -89,7 +89,7 @@ webpki-root-certs = "1"
 # ---------------------------------------------------------------------------------------------
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 dioxus = { version = "0.7", features = ["desktop", "router"] }
-rfd = "0.17"
+rfd = "0.18"
 open = "5"
 arboard = { version = "3", default-features = false }
 # Media keys + system media controls (SMTC, MPRIS, Now Playing). MIT licensed.
