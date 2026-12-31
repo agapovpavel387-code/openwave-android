@@ -1,4 +1,4 @@
-# OpenWave Android 0.2.9-beta.2 — «Аудио с ПК»
+# OpenWave Android 0.2.9-beta.3 — «Аудио с ПК»
 
 > **Примечание для публичного репозитория.** Это отчёт о внутренней приёмке и техническая
 > спецификация подсистемы PC-аудио. Хеши коммитов ниже относятся к приватной истории разработки
@@ -17,24 +17,26 @@ Feature-релиз подсистемы сохранения PC-локально
 (JNI-действия в Rust), опрос сети/Back/клавиатуры переведён на событийные каналы, а для
 больших очередей показывается оценка объёма/времени и совет скачивать на зарядке.
 `0.2.9-beta.2` фиксит фоновое переключение треков/media-keys на заблокированном экране
-(сырые tokio-consumer'ы); PC-аудио код не менялся. Синхронизация и PC-аудио требуют
-**OpenWave Windows Desktop Companion — Experimental Beta 0.2.9-beta.2** из этого же релиза
+(сырые tokio-consumer'ы), `0.2.9-beta.3` сериализует операции контроллера (ops-lock),
+добавляет fallback мёртвого UI-потребителя и точечные shared-геттеры/dirty-биты; PC-аудио код
+не менялся. Синхронизация и PC-аудио требуют
+**OpenWave Windows Desktop Companion — Experimental Beta 0.2.9-beta.3** из этого же релиза
 (upstream OpenWave 0.2.7 не содержит sync/media-сервер).
 
-## Актуальная сборка (0.2.9-beta.2)
+## Актуальная сборка (0.2.9-beta.3)
 
-- APK: `OpenWave-Android-0.2.9-beta.2-arm64-v8a-release.apk` (asset релиза; локально — `dist/`)
-- Размер: 23 507 948 байт (22.42 МБ), только `arm64-v8a`
-- SHA-256: `7cdaa098afe7b04c9fd38fa5ae44a363dfca893424059fdc7d2c5fa9bc775f29`
-- Build reference: `75ecc31a515b` (публичный коммит кода; docs/release-коммит может быть новее)
-- Комплект рассылки: `OpenWave-Android-0.2.9-beta.2-first-beta.zip` (asset релиза; SHA-256 — в
+- APK: `OpenWave-Android-0.2.9-beta.3-arm64-v8a-release.apk` (asset релиза; локально — `dist/`)
+- Размер: 23 542 600 байт (22.42 МБ), только `arm64-v8a`
+- SHA-256: `a8630f1222d3eb59704d032c6e925c3d8c590fdf52c092920a09795faf390451`
+- Build reference: `b526386d4b0a` (публичный коммит кода; docs/release-коммит может быть новее)
+- Комплект рассылки: `OpenWave-Android-0.2.9-beta.3-first-beta.zip` (asset релиза; SHA-256 — в
   `SHA256SUMS` релиза)
-- versionName `0.2.9-beta.2`, versionCode `20902`, applicationId `app.openwave.player`
+- versionName `0.2.9-beta.3`, versionCode `20903`, applicationId `app.openwave.player`
 - Подпись V2: постоянный release-keystore `CN=OpenWave Beta`, SHA-256
   `a151114523d94df992e798a972212b89e502aed08fd0a63bb231ae0649bd2b4f`
-- `cargo test`: **319 passed, 0 failed, 2 ignored** (Desktop baseline)
+- `cargo test`: **325 passed, 0 failed, 2 ignored** (Desktop baseline)
 - Живая приёмка §5 выполнена на `0.2.8-beta.5` (см. ниже); PC-audio код с тех пор менялся
-  только в части батареи/уведомлений beta.7 и требует приёмочного прогона beta.7/0.2.9-beta.2.
+  только в части батареи/уведомлений beta.7 и требует приёмочного прогона beta.7/0.2.9-beta.3.
 
 ## Предыдущая сборка (0.2.8-beta.5)
 
