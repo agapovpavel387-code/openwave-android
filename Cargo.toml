@@ -1,0 +1,102 @@
+[package]
+name = "openwave"
+version = "0.2.8-beta.6"
+edition = "2021"
+rust-version = "1.95"
+description = "OpenWave for Android: unofficial Android port and Desktop companion of OpenWave (Rust + Dioxus + Kotlin)"
+publish = false
+license = "MIT OR Apache-2.0"
+authors = ["meganek31", "OpenWave Android contributors"]
+repository = "https://github.com/agapovpavel387-code/openwave-android"
+homepage = "https://github.com/agapovpavel387-code/openwave-android"
+readme = "README.md"
+keywords = ["music", "player", "android", "desktop", "dioxus", "youtube-music"]
+categories = ["multimedia::audio", "gui"]
+
+# ---------------------------------------------------------------------------------------------
+# Mobile fork notes
+#
+# The desktop build is unchanged: `cargo build` / `cargo run` builds the WebView2 app.
+# For Android/iOS the target sections at the bottom of this file select the Dioxus mobile renderer
+# and drop every desktop-only dependency (tray, media keys, native dialogs, clipboard, updater).
+# Code is gated with the `ow_mobile` cfg flag that `build.rs` sets from the target OS.
+# ---------------------------------------------------------------------------------------------
+
+[features]
+default = []
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "http2"] }
+ytmapi-rs = { version = "0.3.3", default-features = false, features = ["rustls", "simplified-queries", "reqwest"] }
+# The reqwest ytmapi-rs is built on, to hand it an HTTP/1.1-only client (see `catalog::ytm_client`).
+reqwest-ytm = { package = "reqwest", version = "0.13", default-features = false }
+axum = "0.8"
+uuid = { version = "1", features = ["v4"] }
+futures-util = "0.3"
+tokio-util = { version = "0.7", features = ["io"] }
+directories = "6"
+# Cover palette extraction (JPEG/PNG/WebP decode only). MIT OR Apache-2.0.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+# Local file tags and embedded covers (ID3, MP4, Vorbis, FLAC...). MIT OR Apache-2.0.
+lofty = "0.25"
+# Share links: playlists are stored as signed Nostr events on public relays (see docs/PRIVACY.md).
+# BIP-340 Schnorr signing. Apache-2.0 OR MIT.
+k256 = { version = "0.14", default-features = false, features = ["schnorr", "std"] }
+# WebSocket to the relays. MIT.
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "__rustls-tls"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+flate2 = "1"
+base64 = "0.23"
+getrandom = "0.4"
+qrcode = { version = "0.14", default-features = false }
+if-addrs = "0.14"
+ring = "0.17"
+
+[dependencies.sys-locale]
+version = "0.3"
+
+[dependencies.sha2]
+version = "0.11"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
+
+# ---------------------------------------------------------------------------------------------
+# Android / iOS: the mobile renderer (wry webview through Dioxus). No desktop crates.
+# ---------------------------------------------------------------------------------------------
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+dioxus = { version = "0.7", features = ["mobile", "router"] }
+
+# Android: resolve the app-private files directory (Context.getFilesDir) from Rust.
+# webpki-root-certs lets reqwest 0.13 (via ytmapi-rs) use bundled Mozilla roots instead of
+# rustls-platform-verifier, which requires a Kotlin component + JNI init on Android.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
+webpki-root-certs = "1"
+
+# ---------------------------------------------------------------------------------------------
+# Desktop (Windows, macOS, Linux): WebView2/wry window, tray, media keys, native dialogs.
+# ---------------------------------------------------------------------------------------------
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+dioxus = { version = "0.7", features = ["desktop", "router"] }
+rfd = "0.17"
+open = "5"
+arboard = { version = "3", default-features = false }
+# Media keys + system media controls (SMTC, MPRIS, Now Playing). MIT licensed.
+souvlaki = "0.9"
+# Discord "Listening to" status over the local Discord IPC socket. MIT.
+discord-rich-presence = "1.1"
+
+# Embeds the app icon into the exe.
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

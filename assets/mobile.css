@@ -1,0 +1,485 @@
+/* Mobile fork layout rules.
+ *
+ * The desktop stylesheet (`main.css`, compiled Tailwind) stays untouched: this file only adds the
+ * pieces the touch layout needs and that Tailwind would otherwise have to be rebuilt for.
+ *
+ * Loaded only on Android/iOS (see `app::App`).
+ */
+
+.ow-m-root {
+  /* The desktop gutter (20-48px) plus the shell padding eats a sixth of a 384px viewport. */
+  --ow-gutter: 14px;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color: var(--ow-text);
+  /* Notch / gesture bar. `env()` is inert on desktop, so no harm if this file is ever loaded there. */
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Touch has no hover: tooltip bubbles stay hidden after a tap (and their absolutely positioned
+ * boxes would otherwise inflate scroll widths even at opacity 0). Keyboard hints are desktop-only,
+ * including inside portals rendered outside `.ow-m-root`. */
+.ow-tip-bubble,
+.ow-kbd {
+  display: none !important;
+}
+
+/* Compact top strip: wordmark + search, thumb sized. */
+.ow-m-top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 52px;
+  padding: 0 12px;
+}
+
+.ow-m-top .ow-search {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 40px;
+}
+
+/* Scrolling content: the only area that may shrink and scroll. */
+.ow-m-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 0 10px 10px;
+  /* Sources of overflow are fixed per component; this is only the final guard. */
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+
+.ow-m-content::-webkit-scrollbar {
+  display: none;
+}
+
+.ow-scrollbar-hide,
+.ow-m-root [role="tablist"] {
+  scrollbar-width: none;
+}
+
+.ow-scrollbar-hide::-webkit-scrollbar,
+.ow-m-root [role="tablist"]::-webkit-scrollbar {
+  display: none;
+}
+
+/* Page chrome on a phone: tighter gutters/title, actions wrap instead of pushing the page wide. */
+.ow-m-root .ow-page {
+  padding-block: 16px 20px;
+}
+
+.ow-page-head {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 16px;
+}
+
+.ow-page-title {
+  min-width: 0;
+  font-size: 1.5rem;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.ow-page-actions {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+/* Home section headings: swipe the row instead of desktop scroll arrows. */
+.ow-row-heading {
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.ow-row-arrows {
+  display: none;
+}
+
+.ow-row-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Touch tab strips scroll horizontally (active tab is scrolled into view by Tabs itself). */
+.ow-m-root [role="tablist"] {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ow-m-root [role="tablist"] [role="tab"] {
+  padding-inline: 14px;
+}
+
+.ow-seg-group {
+  max-width: 100%;
+  flex-wrap: wrap;
+  border-radius: 14px;
+}
+
+.ow-seg-group [role="radio"] {
+  flex: 1 1 auto;
+  justify-content: center;
+  border-radius: 10px;
+}
+
+/* Import link: the input needs the full row, the paste button goes below it. */
+.ow-import-link-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.ow-import-paste {
+  margin-top: 0 !important;
+  justify-content: center;
+}
+
+/* Settings: section pills instead of the 208px desktop sidebar; sections stack full width. */
+.ow-m-sec-nav {
+  display: flex;
+  gap: 6px;
+  padding: 2px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.ow-m-sec-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.ow-m-sec-nav [aria-current="page"] {
+  border-color: var(--ow-accent);
+}
+
+.ow-m-settings .ow-settings-flow {
+  column-count: 1;
+  column-width: auto;
+  columns: auto;
+}
+
+/* Settings rows stack label and control on a phone: no squeezed two-column row. */
+.ow-m-settings .ow-settings-flow .ow-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding-block: 14px;
+}
+
+.ow-m-settings .ow-settings-flow .ow-row-label {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ow-m-settings .ow-settings-flow .ow-row-control {
+  width: 100%;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+.ow-m-settings .ow-settings-flow .ow-row-control > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Long URLs/tokens (e.g. the Spotify redirect URI) have to wrap inside settings rows. */
+.ow-m-settings .ow-settings-flow code {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.ow-m-settings .ow-settings-flow .ow-span-all {
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+.ow-m-settings .ow-settings-flow .ow-span-all h2 {
+  overflow-wrap: anywhere;
+}
+
+/* While typing (virtual keyboard up) the dock player and tabs would leave no room for results. */
+.ow-m-keyboard .ow-m-player,
+.ow-m-keyboard .ow-m-nav {
+  display: none;
+}
+
+.ow-m-keyboard .ow-page-title {
+  display: none;
+}
+
+.ow-m-keyboard .ow-page {
+  padding-top: 8px;
+}
+
+/* A dialog with a focused field has to stay above the soft keyboard (the WebView does not resize:
+ * keep the panel in the top half and let the body scroll). */
+.ow-m-keyboard [data-ow-overlay="dialog"] {
+  align-items: flex-start;
+  padding-top: 10px;
+}
+
+.ow-m-keyboard [data-ow-overlay="dialog"] [role="dialog"] {
+  max-height: 55vh;
+}
+
+/* Mobile detail headers: artwork above the title/actions so buttons get the full width. */
+.ow-m-root .ow-detail-hero {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding-bottom: 18px;
+}
+
+.ow-m-root .ow-detail-hero > div.flex-none {
+  align-self: flex-start;
+}
+
+.ow-m-root .ow-hero-title {
+  font-size: 1.5rem;
+  line-height: 1.2;
+}
+
+/* Remove the desktop's panel chrome inside the phone layout: it reads as noise at this width. */
+.ow-m-content > main,
+.ow-m-content .ow-panel {
+  border-radius: 14px;
+}
+
+/* Bottom navigation (replaces the desktop sidebar). */
+.ow-m-nav {
+  display: grid;
+  flex: none;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  align-items: stretch;
+  border-top: 1px solid var(--ow-border, rgb(255 255 255 / 0.09));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  background: color-mix(in srgb, var(--ow-bg), transparent 8%);
+  backdrop-filter: blur(18px);
+}
+
+.ow-m-nav-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  /* 56px keeps the target above the 44–48dp touch minimum. */
+  min-height: 56px;
+  padding: 6px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ow-muted);
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 120ms ease-out;
+}
+
+.ow-m-nav-item[aria-current="page"] {
+  color: var(--ow-accent-text, var(--ow-accent));
+}
+
+.ow-m-nav-item:active {
+  background: var(--ow-press, rgb(255 255 255 / 0.06));
+}
+
+/* The floating desktop player bar becomes a compact touch dock (info, transport, progress). */
+.ow-m-player {
+  flex: none;
+}
+
+.ow-m-player > .ow-m-bar {
+  border-radius: 16px 16px 0 0;
+  border-bottom: 0;
+}
+
+/* Mobile track list: cards instead of the desktop table. */
+.ow-m-cardlist {
+  min-width: 0;
+}
+
+.ow-m-track {
+  /* Fixed height keeps virtualization exact; 88px also fits two title lines at 150% system font. */
+  height: 88px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ow-m-track:active {
+  background: var(--ow-press);
+}
+
+/* Queue / lyrics slide-over sits above the compact dock. */
+.ow-drawer-panel {
+  bottom: calc(var(--ow-m-bar-h, 123px) + 8px) !important;
+}
+
+.ow-drawer-panel.is-fullscreen {
+  bottom: 8px !important;
+}
+
+/* Fullscreen player mobile layout. */
+.ow-m-fs {
+  border-radius: 0;
+}
+
+.ow-m-fs-cover {
+  width: min(74vw, 36vh);
+  max-width: 100%;
+}
+
+.ow-m-next {
+  width: 100%;
+  margin-left: 0;
+}
+
+.ow-m-fs .ow-pane-label {
+  display: none;
+}
+
+.ow-m-fs .ow-fs-title {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: clip;
+  line-height: 1.15;
+}
+
+/* Touch: enlarge the small icon buttons the desktop kit renders, without touching every call site. */
+@media (pointer: coarse) {
+  .ow-m-root button[class*="h-9"],
+  .ow-m-root button[class*="h-8"] {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* Hover-only affordances (tooltips, rollover rows) do not exist on touch. */
+  .ow-m-root [data-ow-hover-only] {
+    display: none;
+  }
+}
+
+/* Keyboard-less: hide shortcut hints the desktop build shows in menus and buttons. */
+.ow-m-root .ow-kbd {
+  display: none;
+}
+
+/* Landscape / short windows: collapse the dock into one row and tighten chrome so content stays visible. */
+@media (max-height: 480px) {
+  .ow-m-root {
+    --ow-m-bar-h: 52px;
+  }
+
+  .ow-m-top {
+    height: 44px;
+  }
+
+  .ow-m-top .ow-search,
+  .ow-m-top .ow-search input {
+    height: 36px;
+  }
+
+  .ow-m-nav-item {
+    min-height: 44px;
+    gap: 1px;
+    padding: 2px 4px;
+    font-size: 10px;
+  }
+
+  .ow-m-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 10px;
+  }
+
+  .ow-m-bar > div:nth-of-type(1) {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .ow-m-bar > div:nth-of-type(2) {
+    flex: 0 0 auto;
+    margin-top: 0;
+  }
+
+  .ow-m-bar > div:nth-of-type(3) {
+    flex: 1 1 0;
+    min-width: 0;
+    margin-top: 0;
+  }
+
+  .ow-m-fs-scroll {
+    gap: 6px;
+    padding-top: 0;
+    padding-bottom: 4px;
+  }
+
+  .ow-m-fs-bottom {
+    gap: 4px;
+    padding-top: 0;
+  }
+
+  .ow-m-fs .ow-m-fs-cover {
+    width: min(54vw, 24vh);
+  }
+
+  .ow-m-fs .ow-m-next {
+    display: none;
+  }
+
+  .ow-m-fs .ow-fs-title {
+    font-size: 1.35rem;
+  }
+}
+
+/* Fullscreen player must not be offset by the notch. */
+.ow-m-root.ow-m-immersive {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+/* Performance on phone GPUs: large backdrop blurs (24px panels, 56px fullscreen cover) are the
+ * main source of dropped frames in the WebView. Use opaque surfaces and a plain dimmed cover. */
+.ow-m-root .ow-glass,
+.ow-m-root .ow-card-glass,
+.ow-m-root .ow-panel {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.ow-m-root .ow-glass {
+  background: var(--ow-glass-solid);
+}
+
+.ow-m-nav {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: var(--ow-bg);
+}
+
+.ow-m-fs .ow-fs-img {
+  filter: none !important;
+  transform: none !important;
+  opacity: 0.32;
+}
+
+/* The docked player opens the full song page on a tap anywhere on the title block. */
+.ow-m-bar [role="button"] {
+  -webkit-tap-highlight-color: transparent;
+}

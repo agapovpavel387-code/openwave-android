@@ -1,0 +1,73 @@
+# Continuous integration for OpenWave for Android (independent fork of bebeyat/openwave).
+# Actions are pinned by MAJOR version tag for readability; consider pinning each to a full commit
+# SHA before a stable release (Dependabot keeps actions up to date).
+# Releases are published manually by the maintainer with an offline signing keystore; there is no
+# tag-triggered release workflow and CI never receives signing secrets.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Public-tree guard and version consistency
+        shell: pwsh
+        run: ./scripts/check-public-tree.ps1
+
+      # The toolchain version comes from rust-toolchain.toml; rustup installs it on first use.
+      - name: Install Rust toolchain (from rust-toolchain.toml)
+        shell: pwsh
+        run: |
+          rustup show active-toolchain
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tools/package-lock.json
+
+      - name: Build CSS and make sure the committed file is up to date
+        shell: pwsh
+        working-directory: tools
+        run: |
+          npm ci
+          npm run css
+          git diff --exit-code -- ../assets/main.css
+          if ($LASTEXITCODE -ne 0) { Write-Error "assets/main.css is stale. Run 'npm run css' in tools/ and commit the result."; exit 1 }
+
+      - name: Test (Rust baseline + sync/Android shared logic)
+        run: cargo test --locked
+
+      - name: Third-party notices are current and permissive
+        run: |
+          node scripts/gen-notices.mjs --check
+          git diff --exit-code -- THIRD_PARTY_NOTICES.md
+
+  deny:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - name: cargo deny
+        run: cargo deny check

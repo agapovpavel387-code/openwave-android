@@ -1,0 +1,188 @@
+// OpenWave Android build glue for the generated dx/openwave Gradle project.
+//
+// This file lives in the repository and is copied into a repo-local Gradle home
+// (`.gradle-user/init.d/`) by `scripts/build-android-release.ps1`; no global Gradle init script
+// is needed.
+//
+// 1. dx 0.7.10 generates the app's build.gradle.kts with Kotlin Gradle Plugin 2.0.20, while
+//    Media3 1.11.1 is compiled with Kotlin 2.2 (stdlib metadata 2.2.0). Bump the plugin in the
+//    buildscript classpath to 2.2.10 (compatible with the Gradle version used by the dx template).
+// 2. dx 0.7.10's AndroidManifest.xml template has no hook inside <application>/<activity>, so the
+//    MediaSessionService declaration, singleTask launch mode and intent filters (openwave:// deep
+//    links, shared text/audio) are inserted before AGP processes the manifest.
+// 3. The release variant is configured centrally: stable application id `app.openwave.player`,
+//    Beta versionName/versionCode, non-minified bytecode (JNI method names must stay stable) and
+//    optional signing from environment variables. Secrets are never stored in this file.
+//
+// Everything is guarded to the generated project path (contains /dx/openwave/).
+
+def isOpenWaveProject = { project ->
+    project.rootProject.projectDir.absolutePath.replace('\\', '/').contains('/dx/openwave/')
+}
+
+gradle.beforeProject { project ->
+    if (project == project.rootProject && isOpenWaveProject(project)) {
+        project.buildscript.configurations.configureEach { configuration ->
+            configuration.resolutionStrategy.eachDependency { details ->
+                if (details.requested.group == 'org.jetbrains.kotlin' &&
+                        details.requested.name == 'kotlin-gradle-plugin') {
+                    details.useVersion('2.2.10')
+                }
+            }
+        }
+    }
+}
+
+gradle.afterProject { project ->
+    if (project.path != ':app' || !isOpenWaveProject(project)) return
+
+    // Extra Kotlin source files live in the repo next to MainActivity.kt; dx copies only the
+    // single android_main_activity file, so place the download service source in the generated
+    // project before Gradle's Kotlin compile tasks run.
+    def androidExtra = System.getenv('OPENWAVE_ANDROID_EXTRA_DIR')
+    if (androidExtra != null && !androidExtra.trim().isEmpty()) {
+        def extraDir = new File(androidExtra)
+        def ktDir = new File(project.projectDir, 'src/main/kotlin/dev/dioxus/main')
+        extraDir.listFiles({ f -> f.isFile() && f.name.endsWith('.kt') && f.name != 'MainActivity.kt' })?.each { extraSrc ->
+            if (!ktDir.exists()) ktDir.mkdirs()
+            def destSrc = new File(ktDir, extraSrc.name)
+            def bytes = extraSrc.bytes
+            if (!destSrc.exists() || !java.util.Arrays.equals(destSrc.bytes, bytes)) {
+                destSrc.bytes = bytes
+            }
+        }
+    }
+
+    // Android DSL finalization: runs after build.gradle.kts is evaluated but before AGP creates
+    // variants, which is the supported hook for build configuration from init scripts.
+    def components = project.extensions.findByName('androidComponents')
+    if (components != null) {
+        components.finalizeDsl { android ->
+            def betaVersionName = System.getenv('OPENWAVE_VERSION_NAME') ?: '0.2.8-beta.6'
+            def betaVersionCode = (System.getenv('OPENWAVE_VERSION_CODE') ?: '20806') as Integer
+            android.defaultConfig.applicationId = 'app.openwave.player'
+            android.defaultConfig.versionCode = betaVersionCode
+            android.defaultConfig.versionName = betaVersionName
+            // Beta APK ships only the arm64-v8a native library.
+            android.packaging.jniLibs.excludes.add('**/x86_64/**')
+            android.packaging.jniLibs.excludes.add('**/x86/**')
+            android.packaging.jniLibs.excludes.add('**/armeabi-v7a/**')
+
+            def release = android.buildTypes.getByName('release')
+            // JNI entry points are looked up by name from Kotlin/Rust; keep release unminified.
+            release.setMinifyEnabled(false)
+            release.setShrinkResources(false)
+            release.setDebuggable(false)
+
+            def storePath = System.getenv('OPENWAVE_KEYSTORE_PATH')
+            if (storePath != null && !storePath.trim().isEmpty()) {
+                def signingConfigs = android.signingConfigs
+                def sc = signingConfigs.findByName('release')
+                if (sc == null) sc = signingConfigs.create('release')
+                sc.storeFile = project.file(storePath)
+                sc.storePassword = System.getenv('OPENWAVE_KEYSTORE_PASSWORD')
+                sc.keyAlias = System.getenv('OPENWAVE_KEY_ALIAS') ?: 'openwave'
+                sc.keyPassword = System.getenv('OPENWAVE_KEY_PASSWORD') ?: System.getenv('OPENWAVE_KEYSTORE_PASSWORD')
+                release.setSigningConfig(sc)
+            }
+        }
+    }
+
+    def manifest = new File(project.projectDir, 'src/main/AndroidManifest.xml')
+    if (!manifest.exists()) return
+    def text = manifest.getText('UTF-8')
+    def changed = false
+
+    if (!text.contains('OpenWavePlaybackService')) {
+        def service = '''
+        <service
+            android:name="dev.dioxus.main.OpenWavePlaybackService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+'''
+        text = text.replace('</application>', service + '    </application>')
+        changed = true
+    }
+
+    if (!text.contains('OpenWaveDownloadService')) {
+        def downloadService = '''
+        <service
+            android:name="dev.dioxus.main.OpenWaveDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+'''
+        text = text.replace('</application>', downloadService + '    </application>')
+        changed = true
+    }
+
+    if (!text.contains('android.intent.action.SEND')) {
+        if (!text.contains('android:launchMode="singleTask"')) {
+            // Share/view intents reach the running activity through onNewIntent.
+            text = text.replaceFirst('<activity ', '<activity android:launchMode="singleTask" ')
+        }
+        def filters = '''
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="openwave" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
+            </intent-filter>
+'''
+        def idx = text.indexOf('</activity>')
+        if (idx >= 0) {
+            text = text.substring(0, idx) + filters + '        ' + text.substring(idx)
+        }
+        changed = true
+    }
+
+    // Keep the single-activity WebView alive across theme, locale, font and multi-window
+    // configuration changes (the dx template only lists orientation|screenLayout|screenSize|
+    // keyboardHidden; uiMode/density/fontScale/locale would recreate the native Activity).
+    def oldConfig = 'android:configChanges="orientation|screenLayout|screenSize|keyboardHidden"'
+    def newConfig = 'android:configChanges="orientation|screenLayout|screenSize|smallestScreenSize|keyboardHidden|uiMode|density|fontScale|locale|layoutDirection"'
+    if (text.contains(oldConfig)) {
+        text = text.replace(oldConfig, newConfig)
+        changed = true
+    }
+
+    if (changed) manifest.setText(text, 'UTF-8')
+
+    // Dark system bars for the first frame (the app later recolors them for light themes).
+    def resValues = new File(project.projectDir, 'src/main/res/values')
+    if (resValues.exists()) {
+        def colorsFile = new File(resValues, 'colors.xml')
+        if (colorsFile.exists()) {
+            def colors = colorsFile.getText('UTF-8')
+            if (!colors.contains('name="ow_bg"')) {
+                colors = colors.replace('</resources>', '    <color name="ow_bg">#0f0f0e</color>\n</resources>')
+                colorsFile.setText(colors, 'UTF-8')
+            }
+        }
+        def stylesFile = new File(resValues, 'styles.xml')
+        if (stylesFile.exists()) {
+            stylesFile.setText('''<resources>
+    <style name="AppTheme" parent="@style/Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/ow_bg</item>
+        <item name="android:statusBarColor">@color/ow_bg</item>
+        <item name="android:navigationBarColor">@color/ow_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
+''', 'UTF-8')
+        }
+    }
+}

@@ -1,0 +1,18 @@
+OpenWave for Android
+Copyright 2026 OpenWave Android contributors
+
+This repository is an unofficial fork of OpenWave:
+  https://github.com/bebeyat/openwave
+Upstream OpenWave is licensed under MIT OR Apache-2.0; its copyright notices and
+license texts are retained in LICENSE-MIT and LICENSE-APACHE.
+
+Modifications in this fork add an Android application (Rust shared core with a
+Kotlin/Android layer), Desktop -> Android synchronization (Sync Protocol v1),
+UDP discovery, encrypted PC-audio downloads, on-device diagnostics and related
+documentation and build scripts. These modifications are licensed under the same
+MIT OR Apache-2.0 terms.
+
+Third-party components and license texts are listed in THIRD_PARTY_NOTICES.md
+and THIRD_PARTY_NOTICES.md is shipped with release archives. Notices for Android
+build dependencies (AndroidX, Kotlin, Media3/ExoPlayer, zxing-android-embedded)
+are included there as well.

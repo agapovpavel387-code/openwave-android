@@ -1,0 +1,29 @@
+// Repository mirror fallback for networks where dl.google.com is blocked (404 on Google Maven).
+// Used only through the repo-local Gradle home created by scripts/build-android-release.ps1.
+
+def googleMirror = "https://maven.aliyun.com/repository/google"
+
+def addGoogleMirror = { handler ->
+    handler.maven {
+        url = uri(googleMirror)
+        content {
+            includeGroupByRegex("com\\.android.*")
+            includeGroupByRegex("com\\.google.*")
+            includeGroupByRegex("androidx.*")
+            excludeGroup("com.google.devtools.ksp")
+        }
+    }
+}
+
+beforeSettings { settings ->
+    settings.pluginManagement {
+        repositories {
+            addGoogleMirror(delegate)
+        }
+    }
+    settings.dependencyResolutionManagement {
+        repositories {
+            addGoogleMirror(delegate)
+        }
+    }
+}
