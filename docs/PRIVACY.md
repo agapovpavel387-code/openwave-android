@@ -39,10 +39,11 @@ involved.
   network": it is in the UDP beacon.
 - **Spoofing risk (P2 documented in the beta):** a device in the same subnet can forge a beacon
   (for example the name "My PC" pointing at an attacker's host). Encryption protects the session
-  contents after pairing, not the choice of host. The only protection is comparing the 6-digit
-  SAS code shown on the phone with the real Desktop screen (and expecting the right device name
-  and timing). The current beta confirmation dialog does **not** yet show the host IP; that is a
-  planned improvement.
+  contents after pairing, not the choice of host. The protection is comparing the 6-digit SAS
+  code shown on the phone with the real Desktop screen (and expecting the right device name and
+  timing). Since 0.2.9-beta.1 the Desktop confirmation dialog also shows the host's LAN IP so you
+  can compare it with the computer you intended to connect to; the UI note now states that the
+  token is in both the QR code and the UDP beacon.
 - Do **not** open the Desktop sync window unnecessarily on shared, public or guest Wi-Fi networks.
   Use a trusted private LAN (or the QR/link path — though the beacon is still broadcast while the
   window is open).
@@ -84,10 +85,12 @@ plus local library tracks when offline.
   device; debug logging is a local toggle. Tokens, sync links/QR payloads and clipboard contents
   are not written to logs.
 - A bug report is created only when you tap **Save bug report** in **Settings → Diagnostics**. It
-  combines the version/build reference, complaint text you typed, device/network snapshot,
-  library/sync/PC-queue summaries (without tokens/secrets), a crash-log tail and tails of the two
-  logs. Nothing is uploaded automatically; the report stays local until you explicitly export it
-  through the system SAF file dialog and send it yourself.
+  combines the version/build reference, complaint text you typed, device/network/app-state
+  snapshot (Activity foreground state, playback/download service state, wake/Wi-Fi locks,
+  visualizer, queue summary — without tokens/secrets), library/sync/PC-queue summaries, a
+  crash-log tail and two independently capped 128 KiB log tails (Rust `openwave.log` and Kotlin
+  `android.log`, including their rotations). Nothing is uploaded automatically; the report stays
+  local until you explicitly export it through the system SAF file dialog and send it yourself.
 - No analytics, crash reporting SDK, ads or account system is present in the Android APK.
 
 ### Upstream-only services and excluded fork directories

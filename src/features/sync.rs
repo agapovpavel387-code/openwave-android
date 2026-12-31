@@ -277,6 +277,9 @@ mod desktop {
                                 div { class: "flex flex-col gap-3 rounded-lg border border-line bg-surface p-4",
                                     p { class: "text-sm font-semibold text-fg", {t("sync.desktop.pending_title")} }
                                     p { class: "text-sm text-muted", {device()} " (" {platform()} " · " {app_version()} ")" }
+                                    if let Some(c) = controller.read().as_ref() {
+                                        p { class: "text-xs text-muted", {t_args("sync.desktop.host_ip", &[("host", c.host.as_str())])} }
+                                    }
                                     p { class: "text-xs text-muted", {t("sync.desktop.code_hint")} }
                                     p { class: "ow-display text-center text-4xl font-extrabold tracking-[0.25em] text-accent-text", {code()} }
                                     div { class: "flex justify-end gap-2",

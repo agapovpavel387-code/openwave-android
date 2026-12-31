@@ -46,13 +46,14 @@ treated as new vulnerabilities):
   subnet every second; any device in the same L2 segment can read and spoof it. Only matching the
   6-digit SAS code with the real PC protects host selection. Do not open the sync window on
   shared/guest networks.
-- **Host IP is not yet shown in the Desktop confirmation UI** (planned improvement; the device
-  name, platform, version and SAS code are shown).
+- **Host selection relies on comparing the SAS code (and now the shown host IP):** the Desktop
+  confirmation dialog shows the host's LAN IP since 0.2.9-beta.1 alongside the device name,
+  platform, version and 6-digit SAS code; matching the code with the real PC remains the primary
+  protection. The `sync.desktop.security_note` wording was corrected in 0.2.9-beta.1 to mention
+  both QR and UDP beacon.
 - **Android UDP listener lifetime / port conflict:** the listener binds `0.0.0.0:41286` for the app
-  process lifetime; if the port is occupied, discovery silently fails and QR/link remains.
-- **Stale UI string in the beta.6 APK/Desktop source:** `sync.desktop.security_note` still says
-  the pairing secret is only in the QR code; the token is also in the UDP beacon. Disclosed in
-  `docs/BETA.md` and `docs/PRIVACY.md`; fix planned for the next APK rebuild.
+  process lifetime (it only waits on the socket when idle, without a periodic poll timer); if the
+  port is occupied, discovery silently fails and QR/link remains.
 - vulnerabilities in YouTube, Google, Spotify, LRCLIB, yt-dlp, Cloudflare-hosted upstream services,
   Microsoft Edge WebView2 or Android itself (report those upstream);
 - social-engineering or physical-access scenarios.
