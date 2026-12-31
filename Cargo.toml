@@ -80,7 +80,7 @@ dioxus = { version = "0.7", features = ["mobile", "router"] }
 # webpki-root-certs lets reqwest 0.13 (via ytmapi-rs) use bundled Mozilla roots instead of
 # rustls-platform-verifier, which requires a Kotlin component + JNI init on Android.
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.21"
+jni = "0.22"
 ndk-context = "0.1"
 webpki-root-certs = "1"
 
