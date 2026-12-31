@@ -188,32 +188,41 @@ pub fn ensure_listener() {
         let mut buf = [0u8; MAX_BEACON_BYTES + 1];
         let mut seen: HashMap<String, (Instant, DiscoveredPc)> = HashMap::new();
         loop {
-            tokio::select! {
-                received = socket.recv_from(&mut buf) => {
-                    let Ok((len, _from)) = received else { continue };
-                    let Some(pc) = parse_beacon(&buf[..len]) else { continue };
-                    let is_new = !seen.contains_key(&pc.link);
-                    if is_new {
-                        let (host, port) = SyncLink::from_uri(&pc.link)
-                            .map(|l| (l.host, l.port))
-                            .unwrap_or_default();
-                        crate::logging::info_data(
-                            "sync_ui",
-                            "discovery_found_pc",
-                            serde_json::json!({ "name": pc.name, "host": host, "port": port }),
-                        );
-                    }
-                    seen.insert(pc.link.clone(), (Instant::now(), pc));
-                    sync_signal(&seen);
+            let received = if seen.is_empty() {
+                // Idle listener: block on the socket only; no periodic wake-ups.
+                match socket.recv_from(&mut buf).await {
+                    Ok((len, from)) => Some((len, from)),
+                    Err(_) => continue,
                 }
-                _ = tokio::time::sleep(Duration::from_secs(1)) => {
-                    let before = seen.len();
-                    let now = Instant::now();
-                    seen.retain(|_, (at, _)| now.duration_since(*at) < STALE_AFTER);
-                    if seen.len() != before {
-                        sync_signal(&seen);
+            } else {
+                tokio::select! {
+                    received = socket.recv_from(&mut buf) => received.ok(),
+                    _ = tokio::time::sleep(Duration::from_secs(1)) => {
+                        let before = seen.len();
+                        let now = Instant::now();
+                        seen.retain(|_, (at, _)| now.duration_since(*at) < STALE_AFTER);
+                        if seen.len() != before {
+                            sync_signal(&seen);
+                        }
+                        None
                     }
                 }
+            };
+            if let Some((len, _from)) = received {
+                let Some(pc) = parse_beacon(&buf[..len]) else { continue };
+                let is_new = !seen.contains_key(&pc.link);
+                if is_new {
+                    let (host, port) = SyncLink::from_uri(&pc.link)
+                        .map(|l| (l.host, l.port))
+                        .unwrap_or_default();
+                    crate::logging::info_data(
+                        "sync_ui",
+                        "discovery_found_pc",
+                        serde_json::json!({ "name": pc.name, "host": host, "port": port }),
+                    );
+                }
+                seen.insert(pc.link.clone(), (Instant::now(), pc));
+                sync_signal(&seen);
             }
         }
     });

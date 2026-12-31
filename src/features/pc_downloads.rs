@@ -257,6 +257,10 @@ struct Engine {
     notify: HashSet<String>,
     /// Throttle for progress signal writes.
     last_publish: Option<Instant>,
+    /// Dedupe/throttle for JNI service/notification snapshots (Android only).
+    last_service_payload: Option<String>,
+    last_service_key: Option<String>,
+    last_service_push: Option<Instant>,
 }
 
 static ENGINE: OnceLock<Mutex<Engine>> = OnceLock::new();
@@ -393,11 +397,7 @@ fn service_payload() -> String {
     let live = jobs.iter().any(|job| {
         matches!(
             job.state,
-            JobState::Queued
-                | JobState::Downloading
-                | JobState::WaitingForPc
-                | JobState::Paused
-                | JobState::Done
+            JobState::Queued | JobState::Downloading | JobState::WaitingForPc
         )
     });
     if halted || !live {
@@ -415,6 +415,8 @@ fn service_payload() -> String {
             "done": job.bytes,
             "total": job.total_size,
             "count": count,
+            "pause_label": t("downloads.queue.pause"),
+            "cancel_label": t("downloads.cancel_all"),
         })
         .to_string();
     }
@@ -431,25 +433,14 @@ fn service_payload() -> String {
         })
         .to_string();
     }
-    if let Some(job) = jobs.iter().find(|job| job.state == JobState::Paused) {
-        let text = job
-            .error_text()
-            .unwrap_or_else(|| t("downloads.queue.paused"));
-        return serde_json::json!({
-            "state": "paused",
-            "title": title,
-            "text": text,
-            "channel": title,
-            "count": count,
-        })
-        .to_string();
-    }
     serde_json::json!({
         "state": "queued",
         "title": title,
         "text": t("pc.jobs.status.queued"),
         "channel": title,
         "count": count,
+        "pause_label": t("downloads.queue.pause"),
+        "cancel_label": t("downloads.cancel_all"),
     })
     .to_string()
 }
@@ -462,6 +453,27 @@ fn sync_download_service() {
         return;
     }
     let payload = service_payload();
+    let value: serde_json::Value = serde_json::from_str(&payload).unwrap_or(serde_json::Value::Null);
+    let state = value["state"].as_str().unwrap_or("");
+    let key = format!("{state}|{}", value["text"].as_str().unwrap_or(""));
+    {
+        let mut engine = lock();
+        if engine.last_service_payload.as_deref() == Some(payload.as_str()) {
+            return;
+        }
+        let state_changed = engine.last_service_key.as_deref() != Some(key.as_str());
+        let due = engine
+            .last_service_push
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(1));
+        // Progress ticks during an active download update the notification at most once a second;
+        // state/track changes (queued/running/waiting/paused/stop) always go through immediately.
+        if state == "running" && !state_changed && !due {
+            return;
+        }
+        engine.last_service_payload = Some(payload.clone());
+        engine.last_service_key = Some(key);
+        engine.last_service_push = Some(Instant::now());
+    }
     crate::platform::android::sync_download_service(&payload);
 }
 
@@ -609,17 +621,21 @@ fn try_pause_for_network() -> bool {
     true
 }
 
-/// Android watcher: polls JNI-pushed network/foreground/service-blocked state without touching
-/// Dioxus signals from JNI threads, enforces Wi-Fi/airplane rules and probes a waiting PC.
+/// Android watcher: event-driven JNI-pushed network/foreground/service-blocked state (no polling),
+/// enforces Wi-Fi/airplane rules and probes a waiting PC with exponential backoff only while the
+/// app is in the foreground.
 #[cfg(target_os = "android")]
 async fn watch_android() {
     use std::sync::atomic::Ordering;
     let mut last_net_seq = crate::platform::android::network_snapshot().1;
     let mut last_fg_seq = crate::platform::android::foreground_seq();
-    let mut last_probe: Option<Instant> = None;
     let mut blocked_seen = false;
+    let mut probe_delay = Duration::from_secs(5);
+    let mut next_probe: Option<Instant> = None;
     loop {
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        for action in crate::platform::android::take_download_actions() {
+            notification_action(&action);
+        }
         if lock().halted {
             return;
         }
@@ -631,6 +647,8 @@ async fn watch_android() {
             blocked_seen = false;
             sync_download_service();
             start_worker();
+            probe_delay = Duration::from_secs(5);
+            next_probe = None;
         }
         let blocked = crate::platform::android::service_blocked();
         if blocked && !blocked_seen {
@@ -647,7 +665,8 @@ async fn watch_android() {
         if seq != last_net_seq {
             last_net_seq = seq;
             handle_network_change(net_info);
-            last_probe = None;
+            probe_delay = Duration::from_secs(5);
+            next_probe = None;
         }
         let (has_waiting, wifi_only) = {
             let engine = lock();
@@ -659,13 +678,31 @@ async fn watch_android() {
                 engine.doc.wifi_only,
             )
         };
-        if has_waiting
+        let can_probe = has_waiting
+            && crate::platform::android::app_foreground()
             && network_allowed(wifi_only, net_info.online, net_info.wifi_ok)
-            && !blocked
-        {
-            let due = last_probe.is_none_or(|t| t.elapsed() >= Duration::from_secs(5));
-            if due && !PROBING_PC.swap(true, Ordering::SeqCst) {
-                last_probe = Some(Instant::now());
+            && !blocked;
+        if !can_probe {
+            crate::platform::android::wait_for_pc_event().await;
+            probe_delay = Duration::from_secs(5);
+            next_probe = None;
+            continue;
+        }
+        let wait = match next_probe {
+            Some(at) => at.saturating_duration_since(Instant::now()),
+            None => probe_delay,
+        };
+        tokio::select! {
+            _ = crate::platform::android::wait_for_pc_event() => {
+                probe_delay = Duration::from_secs(5);
+                next_probe = None;
+            }
+            _ = tokio::time::sleep(wait) => {
+                if PROBING_PC.swap(true, Ordering::SeqCst) {
+                    continue;
+                }
+                next_probe = Some(Instant::now() + probe_delay);
+                probe_delay = (probe_delay * 2).min(Duration::from_secs(60));
                 spawn_forever(async move {
                     let dir = api::data_dir();
                     let state = SyncState::load(&dir);
@@ -675,6 +712,7 @@ async fn watch_android() {
                     };
                     PROBING_PC.store(false, Ordering::SeqCst);
                     if ok {
+                        crate::platform::android::notify_pc_event();
                         resume_waiting_pc();
                     }
                 });
@@ -1084,6 +1122,25 @@ pub fn cancel_all() {
     };
     publish(jobs);
     start_worker();
+}
+
+/// Apply a notification action button pushed from Kotlin ("pause" | "cancel"). Always called on
+/// the Dioxus runtime by `watch_android`, never directly from the JNI thread.
+pub(crate) fn notification_action(action: &str) {
+    crate::logging::info_data(
+        "pc_download",
+        "notification_action",
+        serde_json::json!({ "action": action }),
+    );
+    match action {
+        "pause" => pause_all(),
+        "cancel" => cancel_all(),
+        other => crate::logging::warn_data(
+            "pc_download",
+            "notification_action_unknown",
+            serde_json::json!({ "action": other }),
+        ),
+    }
 }
 
 /// Pause everything: queued jobs become Paused, the active download is cancelled between chunks
@@ -2156,7 +2213,7 @@ mod tests {
         let client_rs = include_str!("../sync/media_client.rs");
 
         // Every platform action emitted by Rust must have a Kotlin branch.
-        for action in ["freeSpace", "logPcDownload", "downloadService"] {
+        for action in ["freeSpace", "logPcDownload", "downloadService", "appState"] {
             assert!(
                 main.contains(&format!("\"{action}\" ->")),
                 "MainActivity.platformCall is missing branch for {action}"
@@ -2171,6 +2228,8 @@ mod tests {
             "nativeOnNetworkState",
             "nativeOnDownloadServiceBlocked",
             "nativeOnAppForeground",
+            "nativeOnAppBackground",
+            "nativeOnDownloadAction",
         ] {
             assert!(
                 main.contains(&format!("external fun {cb}")),
@@ -2190,14 +2249,21 @@ mod tests {
         // Separate FGS file, dataSync type + manifest injection, minimal permissions (C6).
         assert!(service.contains("class OpenWaveDownloadService : Service()"));
         assert!(service.contains("ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC"));
-        assert!(service.contains("WIFI_MODE_FULL_LOW_LATENCY"));
-        assert!(service.contains("PARTIAL_WAKE_LOCK"));
-        assert!(service.contains("acquire()"));
+        // Beta.7 battery policy: plain WIFI_MODE_FULL, timeout-bounded wake lock only while
+        // running, no locks for queued/waiting/paused, FGS stopped when not transferring.
+        assert!(service.contains("WifiManager.WIFI_MODE_FULL"));
         assert!(
-            !service.contains("acquire(6L"),
-            "download WakeLock must not expire after 6 hours"
+            !service.contains("WIFI_MODE_FULL_LOW_LATENCY"),
+            "download queue must not hold the low-latency Wi-Fi lock"
         );
-        assert!(service.contains("releaseLocks()"));
+        assert!(service.contains("PARTIAL_WAKE_LOCK"));
+        assert!(service.contains("setLocks(next.state == \"running\")"));
+        assert!(service.contains("acquire(WAKE_TIMEOUT_MS)"));
+        assert!(service.contains("releaseLocks("));
+        assert!(service.contains("stopForeground(STOP_FOREGROUND_REMOVE)"));
+        assert!(service.contains("private const val WAKE_TIMEOUT_MS"));
+        assert!(service.contains("ACTION_PAUSE") && service.contains("ACTION_CANCEL"));
+        assert!(service.contains("nativeOnDownloadAction"));
         assert!(service.contains("nativeOnDownloadServiceBlocked()"));
         assert!(service.contains("OpenWaveNetworkMonitor"));
         assert!(service.contains("ConnectivityManager.NetworkCallback"));

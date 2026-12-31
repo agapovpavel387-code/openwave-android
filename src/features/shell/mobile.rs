@@ -47,12 +47,13 @@ pub fn MobileShell() -> Element {
         let router = router();
         use_future(move || async move {
             loop {
-                tokio::time::sleep(std::time::Duration::from_millis(120)).await;
                 if crate::platform::android::take_keyboard_backs() > 0 {
                     document::eval("if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();");
                     continue;
                 }
                 if crate::platform::android::take_back_presses() == 0 {
+                    // Event-driven: JNI wakes this future on Back/keyboard events (no polling).
+                    crate::platform::android::wait_for_nav_event().await;
                     continue;
                 }
                 let mut eval = document::eval(
@@ -82,6 +83,7 @@ pub fn MobileShell() -> Element {
             }
         });
     }
+    // Also keep the dock-height observer above the real IME/insets as before.
     rsx! {
         div { class: "ow-m-root relative z-10",
             MobileTop {}

@@ -925,6 +925,7 @@
   "sync.download.missing_on_pc": "Файл не найден на ПК.",
   "sync.download.source_gone": "Исходный трек исчез из библиотеки.",
   "pc.jobs.battery_note": "Если загрузка останавливается при выключенном экране, разрешите OpenWave работу в фоне в настройках батареи.",
+  "pc.jobs.large_queue": "Большая очередь: осталось {total} (≈{minutes} мин). Лучше скачивать на зарядке.",
   "sync.download.no_network": "Нет подключения к сети. Загрузка продолжится автоматически, когда сеть появится.",
   "sync.download.wifi_wait": "Ожидание Wi-Fi…",
   "pc.jobs.notify_running": "Скачивание с ПК: {title}",

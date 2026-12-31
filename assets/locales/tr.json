@@ -899,6 +899,7 @@
   "sync.download.missing_on_pc": "Dosya bilgisayarda bulunamadı.",
   "sync.download.source_gone": "Kaynak parça artık kitaplıkta yok.",
   "pc.jobs.battery_note": "Ekran kapalıyken indirme duruyorsa sistem pil ayarlarında OpenWave'un arka planda çalışmasına izin verin.",
+  "pc.jobs.large_queue": "Büyük kuyruk: kalan {total} (yaklaşık {minutes} dk). İndirmeyi şarjdayken yapmanız önerilir.",
   "sync.download.no_network": "Ağ bağlantısı yok. Ağ geri geldiğinde indirme otomatik olarak devam eder.",
   "sync.download.wifi_wait": "Wi-Fi bekleniyor…",
   "pc.jobs.notify_running": "Bilgisayardan indiriliyor: {title}",

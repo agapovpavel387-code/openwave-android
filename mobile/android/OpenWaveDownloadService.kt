@@ -28,6 +28,8 @@ data class DownloadSnapshot(
     val total: Long = 0L,
     val count: Int = 0,
     val channel: String = "OpenWave",
+    val pauseLabel: String = "Pause",
+    val cancelLabel: String = "Cancel",
 )
 
 private fun snapshotText(obj: JSONObject, key: String, fallback: String): String {
@@ -145,6 +147,7 @@ class OpenWaveDownloadService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var snapshot: DownloadSnapshot = latest
     private var loggedState: String = ""
+    private var lastNotificationKey: String = ""
 
     override fun onCreate() {
         super.onCreate()
@@ -157,6 +160,25 @@ class OpenWaveDownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // No command data travels through Intent extras; Rust pushes snapshots in-process.
+        val action = intent?.action
+        if (action == ACTION_PAUSE || action == ACTION_CANCEL) {
+            DiagLog.i("download", "notification_action ${action ?: ""} state=${latest.state}")
+            // Notification actions come from an active FGS; promote first so a foreground-service
+            // PendingIntent on Android 12+ always satisfies the startForeground contract.
+            promoteToForeground()
+            try {
+                OpenWaveBridge.nativeOnDownloadAction(
+                    if (action == ACTION_PAUSE) "pause" else "cancel"
+                )
+            } catch (_: Throwable) {
+            }
+            return START_NOT_STICKY
+        }
+        DiagLog.i("download", "service_onStartCommand state=${latest.state}")
+        if (!isLive(latest.state)) {
+            stopForegroundAndSelf("start_not_live")
+            return START_NOT_STICKY
+        }
         if (!promoteToForeground()) return START_NOT_STICKY
         applySnapshot(latest)
         return START_NOT_STICKY
@@ -198,22 +220,22 @@ class OpenWaveDownloadService : Service() {
                 "state=${next.state} count=${next.count} done=${next.done} total=${next.total} text=${next.text}"
             )
         }
-        if (next.state == "stop") {
-            releaseLocks()
-            if (inForeground) {
-                try {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                } catch (_: Throwable) {
-                }
-            }
-            inForeground = false
-            active = null
-            stopSelf()
+        if (!isLive(next.state)) {
+            // waiting / paused / stop: no transfer is happening, so release every lock and tear
+            // down the foreground service. Rust keeps the queue and re-starts it when work resumes.
+            stopForegroundAndSelf("state_${next.state}")
             return
         }
         if (!inForeground) return
         createChannel(next.channel)
-        setLocks(next.state == "running" || next.state == "queued")
+        // Locks only while bytes are actually moving; queued jobs hold the FGS briefly but no lock.
+        setLocks(next.state == "running")
+        val pct = if (next.state == "running" && next.total > 0L) {
+            (next.done.coerceIn(0L, next.total) * 100L / next.total).toInt()
+        } else -1
+        val key = "${next.state}|${next.title}|${next.text}|$pct|${next.count}"
+        if (key == lastNotificationKey) return
+        lastNotificationKey = key
         try {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.notify(NOTIF_ID, buildNotification(next))
@@ -242,6 +264,30 @@ class OpenWaveDownloadService : Service() {
             .setShowWhen(false)
             .setCategory(Notification.CATEGORY_PROGRESS)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
+        if (isLive(s.state)) {
+            val pause = actionPendingIntent(ACTION_PAUSE, 2)
+            val cancel = actionPendingIntent(ACTION_CANCEL, 3)
+            builder.addAction(
+                Notification.Action.Builder(
+                    android.graphics.drawable.Icon.createWithResource(
+                        this,
+                        android.R.drawable.ic_media_pause,
+                    ),
+                    s.pauseLabel,
+                    pause,
+                ).build()
+            )
+            builder.addAction(
+                Notification.Action.Builder(
+                    android.graphics.drawable.Icon.createWithResource(
+                        this,
+                        android.R.drawable.ic_menu_close_clear_cancel,
+                    ),
+                    s.cancelLabel,
+                    cancel,
+                ).build()
+            )
+        }
         when {
             s.state == "running" && s.total > 0L -> {
                 val pct = ((s.done.coerceIn(0L, s.total) * 100L) / s.total).toInt()
@@ -251,6 +297,25 @@ class OpenWaveDownloadService : Service() {
             else -> builder.setProgress(0, 0, false)
         }
         return builder.build()
+    }
+
+    private fun actionPendingIntent(action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(this, OpenWaveDownloadService::class.java).setAction(action)
+        return if (Build.VERSION.SDK_INT >= 26) {
+            PendingIntent.getForegroundService(
+                this,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        } else {
+            PendingIntent.getService(
+                this,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        }
     }
 
     private fun createChannel(name: String) {
@@ -271,35 +336,41 @@ class OpenWaveDownloadService : Service() {
     @Suppress("DEPRECATION")
     private fun setLocks(active: Boolean) {
         if (!active) {
-            releaseLocks()
+            releaseLocks("not_running")
             return
         }
         try {
             if (wifiLock == null) {
                 val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-                val mode = if (Build.VERSION.SDK_INT >= 29) {
-                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                } else {
-                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
-                }
-                wifiLock = wm.createWifiLock(mode, "openwave:download").apply {
+                // Plain WIFI_MODE_FULL: keeps the Wi-Fi radio awake for an active transfer without
+                // the high-performance/low-latency power cost of the low-latency mode.
+                wifiLock = wm.createWifiLock(
+                    WifiManager.WIFI_MODE_FULL,
+                    "openwave:download",
+                ).apply {
                     setReferenceCounted(false)
                     acquire()
                 }
+                DiagLog.i("download", "wifi_lock_acquire")
             }
         } catch (e: Throwable) {
             Log.w("OpenWave", "cannot acquire download WifiLock", e)
             DiagLog.w("download", "wifi_lock_failed ${e.javaClass.simpleName}: ${e.message}")
         }
         try {
-            if (wakeLock == null) {
+            val lock = wakeLock
+            if (lock == null) {
                 val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "openwave:download").apply {
+                val created = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "openwave:download").apply {
                     setReferenceCounted(false)
-                    // No timeout: large batches can exceed 6h; releaseLocks() is symmetric on
-                    // pause/wait/stop/destroy and the OS drops the lock if the process dies.
-                    acquire()
                 }
+                created.acquire(WAKE_TIMEOUT_MS)
+                wakeLock = created
+                DiagLog.i("download", "wake_lock_acquire timeout_ms=$WAKE_TIMEOUT_MS")
+            } else {
+                // Progress snapshots arrive at most once a second while running; each one renews
+                // the timeout so a stalled transfer cannot hold the CPU awake indefinitely.
+                if (lock.isHeld) lock.acquire(WAKE_TIMEOUT_MS)
             }
         } catch (e: Throwable) {
             Log.w("OpenWave", "cannot acquire download WakeLock", e)
@@ -307,7 +378,9 @@ class OpenWaveDownloadService : Service() {
         }
     }
 
-    private fun releaseLocks() {
+    private fun releaseLocks(reason: String) {
+        val hadWifi = wifiLock != null
+        val hadWake = wakeLock != null
         try {
             wifiLock?.let { if (it.isHeld) it.release() }
         } catch (_: Throwable) {
@@ -318,39 +391,66 @@ class OpenWaveDownloadService : Service() {
         } catch (_: Throwable) {
         }
         wakeLock = null
+        if (hadWifi || hadWake) {
+            DiagLog.i("download", "locks_release reason=$reason wifi=$hadWifi wake=$hadWake")
+        }
     }
 
-    private fun stopNow() {
-        DiagLog.i("download", "service_stopNow")
-        releaseLocks()
+    private fun stopForegroundAndSelf(reason: String) {
+        DiagLog.i("download", "service_stop reason=$reason state=${snapshot.state}")
+        releaseLocks(reason)
         if (inForeground) {
             try {
                 stopForeground(STOP_FOREGROUND_REMOVE)
             } catch (_: Throwable) {
             }
+            DiagLog.i("download", "foreground_stopped reason=$reason")
         }
         inForeground = false
-        active = null
+        lastNotificationKey = ""
+        if (active === this) active = null
         stopSelf()
+    }
+
+    private fun stopNow() {
+        DiagLog.i("download", "service_stopNow")
+        stopForegroundAndSelf("stopNow")
     }
 
     override fun onDestroy() {
         DiagLog.i("download", "service_onDestroy")
         if (active === this) active = null
-        releaseLocks()
+        releaseLocks("destroy")
         inForeground = false
         super.onDestroy()
+    }
+
+    fun stateSnapshot(): JSONObject {
+        val out = JSONObject()
+        out.put("state", snapshot.state)
+        out.put("count", snapshot.count)
+        out.put("done", snapshot.done)
+        out.put("total", snapshot.total)
+        out.put("in_foreground", inForeground)
+        out.put("wake_lock", wakeLock?.isHeld == true)
+        out.put("wifi_lock", wifiLock?.isHeld == true)
+        return out
     }
 
     companion object {
         private const val CHANNEL_ID = "openwave_downloads"
         private const val NOTIF_ID = 4101
+        private const val WAKE_TIMEOUT_MS = 10 * 60 * 1000L
+        private const val ACTION_PAUSE = "dev.dioxus.main.action.DOWNLOAD_PAUSE"
+        private const val ACTION_CANCEL = "dev.dioxus.main.action.DOWNLOAD_CANCEL"
 
         @Volatile
         var active: OpenWaveDownloadService? = null
 
         @Volatile
         private var latest: DownloadSnapshot = DownloadSnapshot()
+
+        private fun isLive(state: String): Boolean = state == "running" || state == "queued"
 
         private fun parseSnapshot(payload: String): DownloadSnapshot {
             return try {
@@ -363,6 +463,8 @@ class OpenWaveDownloadService : Service() {
                     total = o.optLong("total", 0L),
                     count = o.optInt("count", 0),
                     channel = snapshotText(o, "channel", "OpenWave"),
+                    pauseLabel = snapshotText(o, "pause_label", "Pause"),
+                    cancelLabel = snapshotText(o, "cancel_label", "Cancel"),
                 )
             } catch (e: Exception) {
                 Log.w("OpenWave", "bad download service snapshot", e)
@@ -388,7 +490,7 @@ class OpenWaveDownloadService : Service() {
                 current.applySnapshot(next)
                 return
             }
-            if (next.state == "stop") {
+            if (!isLive(next.state)) {
                 cancelNotification(app)
                 return
             }

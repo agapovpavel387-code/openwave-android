@@ -899,6 +899,7 @@
   "sync.download.missing_on_pc": "File not found on the PC.",
   "sync.download.source_gone": "The source track is no longer in the library.",
   "pc.jobs.battery_note": "If downloads pause with the screen off, allow OpenWave to run in the background in system battery settings.",
+  "pc.jobs.large_queue": "Large queue: {total} left (about {minutes} min). Downloading on a charger is recommended.",
   "sync.download.no_network": "No network connection. Downloads will continue automatically when the network returns.",
   "sync.download.wifi_wait": "Waiting for Wi-Fi…",
   "pc.jobs.notify_running": "Downloading from PC: {title}",

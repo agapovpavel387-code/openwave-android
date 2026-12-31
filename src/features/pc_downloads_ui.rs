@@ -484,6 +484,19 @@ pub fn PcDownloadsPanel() -> Element {
     let percent = (total > 0).then(|| ((done.min(total) * 100) / total) as u32);
     let visible: Vec<Job> = jobs.iter().take(60).cloned().collect();
     let hidden = queue_count.saturating_sub(visible.len());
+    let remaining = total.saturating_sub(done);
+    let large_queue_hint = if queue_count >= 8 || remaining >= 1024 * 1024 * 1024 {
+        // Conservative 2 MB/s LAN estimate; only a rough duration hint for the user.
+        let minutes = ((remaining as f64) / (2.0 * 1024.0 * 1024.0) / 60.0)
+            .ceil()
+            .max(1.0) as u64;
+        Some(t_args(
+            "pc.jobs.large_queue",
+            &[("total", &size_text(remaining)), ("minutes", &minutes.to_string())],
+        ))
+    } else {
+        None
+    };
     rsx! {
         section {
             class: "mb-6 flex flex-col gap-3 rounded-lg border border-line bg-surface p-4",
@@ -563,6 +576,9 @@ pub fn PcDownloadsPanel() -> Element {
                 }
                 if wifi {
                     p { class: "text-xs text-muted", {t("pc.jobs.wifi_only_note")} }
+                }
+                if let Some(hint) = large_queue_hint {
+                    p { class: "text-xs text-muted", {hint} }
                 }
                 p { class: "text-xs text-muted", {t("pc.jobs.battery_note")} }
             }
