@@ -709,11 +709,12 @@ pub fn retune(mood: WaveMood, energy: u8, familiarity: u8) {
         s.energy = energy.min(100);
         s.familiarity = familiarity.min(100);
     });
-    set_view(state.mood, state.energy, state.familiarity, WAVE.peek().busy);
+    let busy = WAVE.peek().busy;
+    set_view(state.mood, state.energy, state.familiarity, busy);
     if !WAVE.peek().active {
         return;
     }
-    if WAVE.peek().busy {
+    if busy {
         return;
     }
     let Some(current) = current_track() else {
