@@ -1,6 +1,6 @@
 # OpenWave — локальная диагностика: логи, debug-режим и баг-репорты
 
-Версия: **0.2.8-beta.6** (versionCode `20806`), applicationId `app.openwave.player`.
+Версия: **0.2.9-beta.1** (versionCode `20901`), applicationId `app.openwave.player`.
 Документ описывает локальный логгер Desktop/Android, простой debug-режим на телефоне и
 генератор баг-репортов. Ничего не отправляется в сеть автоматически: все данные остаются на
 устройстве, пока пользователь сам не сохранит/не экспортирует отчёт.
@@ -11,7 +11,7 @@
 |---|---|---|---|
 | Desktop | `<data_dir>/logs/openwave.log` (`%APPDATA%\OpenWave\logs\openwave.log`; в тестах — `OPENWAVE_DATA_DIR\logs\openwave.log`) | JSON Lines, UTF-8 | 2 МиБ, до 3 резервных копий `openwave.log.1..3` |
 | Android (Rust) | `/data/user/0/app.openwave.player/files/OpenWave/logs/openwave.log` | JSON Lines, UTF-8 | 2 МиБ, до 3 резервных копий `openwave.log.1..3` |
-| Android (Kotlin) | `.../files/OpenWave/logs/android.log` + logcat с тегом `OpenWave` | текст, UTC ISO-время | 1 МиБ, одна копия `android.log.1` |
+| Android (Kotlin) | `.../files/OpenWave/logs/android.log` + logcat с тегом `OpenWave` | текст, UTC ISO-время | 1 МиБ, до 3 резервных копий `android.log.1..3`; буферизованная запись (сброс раз в ~1 с / 16 КиБ и сразу для WARN/ERROR) |
 
 Строка Rust-лога:
 
@@ -60,16 +60,26 @@ Kotlin пишет в `android.log` строки вида `2026-12-30T21:15:30.45
 - `sync_state`: `state_loaded` (presence flags), `save_failed` (реальная OS-ошибка).
 - `pc_download`: `plan_enqueued`, `job_state`, `job_error`, `download_start/meta/checkpoint/restart`,
   `space_preflight` (debug), `batch_relink_start/done`, `batch_add_local_failed`,
-  `network_changed`, `service_start_blocked_background`, `app_foreground`, `engine_halt`, `boot`.
-- `android_bridge`: `network_state`, `app_foreground_callback`, `download_service_blocked_callback`,
-  `free_space_parse_failed`.
+  `network_changed`, `service_start_blocked_background`, `app_foreground`, `engine_halt`, `boot`,
+  `notification_action`.
+- `player`: `load_start`, `load_resolved`, `load_failed` (`elapsed_ms`, `error`), `state_playing`,
+  `state_paused`, `ended` (включая `sleep_timer`), `advance` (`auto`, `action`), `media_key` и
+  `media_key_apply` (`foreground`), `media_key_dropped_no_runtime` (ключ пришёл, но runtime
+  ещё не подписан на очередь).
+- `android_bridge`: `network_state`, `app_foreground_callback`, `app_background_callback`,
+  `download_service_blocked_callback`, `download_notification_action`, `free_space_parse_failed`.
 - `wipe`: `wipe_done`.
 - `diagnostics`: `bug_report_saved`, `bug_report_exported`/`bug_report_not_exported`,
   `debug_mode_changed`.
-- Kotlin (`android.log`/logcat): `activity` (onCreate/onResume/onNewIntent), `network` (callback и
-  смена состояния), `host` (`platformCall`, `freeSpace`, `save_file_ok/cancelled/failed`),
-  `download` (сервис, foreground, старт/блокировка C7, WifiLock/WakeLock, состояния),
-  `playback` (команды load/play/pause/stop/fade и ошибки ExoPlayer).
+- Kotlin (`android.log`/logcat): `activity` (`onCreate/onStart/onResume/onPause/onStop/onDestroy/
+  onNewIntent`), `network` (callback и смена состояния), `host` (`platformCall` — кроме
+  высокочастотных `downloadService`/`freeSpace`/`appState`/`logPcDownload`,
+  `save_file_ok/cancelled/failed`), `download` (сервис, foreground, старт/блокировка C7,
+  WifiLock/WakeLock acquire/release с причиной, состояния, действия из уведомления),
+  `playback` (команды `load/play/pause/stop/...`, `is_playing`, `playback_state`, `player_error`,
+  `transition_lock_acquire/release`, `visualizer_start/release`, `app_foreground/background`).
+  Записи `android.log` буферизуются и не вытесняют Rust-лог: в баг-репорте у каждого источника
+  своя квота 128 КиБ.
 
 ## Debug-режим на телефоне
 
@@ -95,7 +105,10 @@ Kotlin пишет в `android.log` строки вида `2026-12-30T21:15:30.45
 
 - `App`: версия, versionCode и commit сборки;
 - `Platform`: ОС, arch, data_dir, язык; на Android — `deviceInfo` (Android/имя устройства/SDK),
-  `network` (`online/wifi/metered`), `free_bytes`; на Desktop — `COMPUTERNAME`;
+  `network` (`online/wifi/metered`), `free_bytes`, `app_state` (Activity на переднем плане,
+  активность playback/download сервисов, их состояние, `wake_lock`/`wifi_lock`/
+  `transition_*_lock`, visualizer, `play_when_ready`/`playback_state`, очередь загрузок — без
+  токенов и путей); на Desktop — `COMPUTERNAME`;
 - `Library`: количество плейлистов, лайков, истории, локальных файлов, `remote_local`, relink;
 - `Sync`: наличие/статус `device_id`, `last_sync_ms`, `last_packet_id`, число применённых пакетов,
   `media_token_present`, `media_server` (host:port);
@@ -103,7 +116,9 @@ Kotlin пишет в `android.log` строки вида `2026-12-30T21:15:30.45
 - `Online downloads`: число файлов и байт в `downloads/*.audio`;
 - `Complaint`: текст пользователя;
 - `Crash log (tail)`: последние 16 КиБ `crash.log`;
-- `Logs (tail)`: последние 160 КиБ `openwave.log` и хвост `android.log`.
+- `Logs (tail)`: два независимых хвоста по 128 КиБ: `--- openwave.log ---` (Rust, включая
+  ротации `.1..3`) и `--- android.log ---` (Kotlin, включая `.1..3`); переполненный Kotlin-лог
+  не может вытеснить Rust-события.
 
 Отчёт можно передать разработчику вручную (файл/мессенджер). Автоотправки нет.
 
@@ -168,18 +183,18 @@ apply_done (ack_ok=true)`. В баг-репорте телефона после 
   package_bytes=31520268) → pair_request → pair_waiting_confirmation → pair_confirmed →
   package_delivered → ack_request` через loopback-туннель.
 
-## Сборка 0.2.8-beta.6
+## Сборка 0.2.9-beta.1
 
 > **Примечание для публичного репозитория.** Хеши коммитов в разделах о сборках относятся к
 > приватной истории разработки (`master`) и не входят в публичный `main`; сборки beta.1–beta.5
 > не публиковались на GitHub. Первый публичный релиз — beta.6; актуальные артефакты — в GitHub
 > Releases. Полная таблица сетевых обращений и приватность — в [PRIVACY.md](PRIVACY.md).
 
-- APK: `OpenWave-Android-0.2.8-beta.6-arm64-v8a-release.apk` (asset релиза; локально — `dist/`)
+- APK: `OpenWave-Android-0.2.9-beta.1-arm64-v8a-release.apk` (asset релиза; локально — `dist/`)
 - Размер: 23 362 068 байт (22.28 МБ), только `arm64-v8a`
 - SHA-256: `a921a2498e325dbde491f1f7f0bb7726f012e5ddf43d9cd7f1b25899225133d3`
 - Build reference: `be3371bfec01` (приватная история разработки; не коммит публичного `main`)
-- Комплект рассылки: `OpenWave-Android-0.2.8-beta.6-first-beta.zip` (asset релиза)
+- Комплект рассылки: `OpenWave-Android-0.2.9-beta.1-first-beta.zip` (asset релиза)
   (22 143 770 байт, SHA-256 `4e33f94fb965360d4e20a9f5454475973e54597e3620f661a3946ab3be7c505f`)
 - Подпись V2: `CN=OpenWave Beta`, SHA-256 `a151114523d94df992e798a972212b89e502aed08fd0a63bb231ae0649bd2b4f`
 - Изменения: автопоиск ПК в Wi-Fi (UDP 41286) и подключение одним нажатием в синхронизации,

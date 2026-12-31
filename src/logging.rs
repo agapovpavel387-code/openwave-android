@@ -233,29 +233,56 @@ pub fn log_dir() -> Option<PathBuf> {
     })
 }
 
+const ANDROID_LOG_FILE: &str = "android.log";
+const ANDROID_LOG_BACKUPS: u8 = 3;
+
+/// Read rotated log files oldest-to-newest and return the newest `max_bytes` text.
+fn tail_logs(dir: &Path, file: &str, backups: u8, max_bytes: usize) -> String {
+    let mut all = Vec::new();
+    for i in (1..=backups).rev() {
+        if let Ok(bytes) = fs::read(dir.join(format!("{file}.{i}"))) {
+            all.extend_from_slice(&bytes);
+        }
+    }
+    if let Ok(bytes) = fs::read(dir.join(file)) {
+        all.extend_from_slice(&bytes);
+    }
+    if all.len() <= max_bytes {
+        String::from_utf8_lossy(&all).into_owned()
+    } else {
+        String::from_utf8_lossy(&all[all.len() - max_bytes..]).into_owned()
+    }
+}
+
+/// Newest `max_bytes` of the Rust `openwave.log` (including its rotated backups only).
+pub fn tail_rust_text(max_bytes: usize) -> String {
+    let Some(dir) = log_dir() else {
+        return String::new();
+    };
+    tail_logs(&dir, LOG_FILE, LOG_BACKUPS, max_bytes)
+}
+
+/// Newest `max_bytes` of the Kotlin `android.log` (including `.1`..`.3` rotations).
+/// Kept independent from the Rust tail so a noisy Kotlin log can never hide Rust events.
+pub fn tail_android_text(max_bytes: usize) -> String {
+    let Some(dir) = log_dir() else {
+        return String::new();
+    };
+    tail_logs(&dir, ANDROID_LOG_FILE, ANDROID_LOG_BACKUPS, max_bytes)
+}
+
 /// Concatenate rotated log files from oldest to newest and return the newest `max_bytes` text.
 pub fn tail_text(max_bytes: usize) -> String {
     let Some(dir) = log_dir() else {
         return String::new();
     };
-    let mut all = Vec::new();
-    for i in (1..=LOG_BACKUPS).rev() {
-        if let Ok(bytes) = fs::read(dir.join(format!("{LOG_FILE}.{i}"))) {
-            all.extend_from_slice(&bytes);
-        }
+    let rust = tail_logs(&dir, LOG_FILE, LOG_BACKUPS, usize::MAX);
+    let android = tail_logs(&dir, ANDROID_LOG_FILE, ANDROID_LOG_BACKUPS, usize::MAX);
+    let mut combined = rust.into_bytes();
+    if !android.is_empty() {
+        combined.extend_from_slice(b"\n--- android.log ---\n");
+        combined.extend_from_slice(android.as_bytes());
     }
-    if let Ok(bytes) = fs::read(dir.join(LOG_FILE)) {
-        all.extend_from_slice(&bytes);
-    }
-    let dir_bytes = fs::read(dir.join("android.log")).unwrap_or_default();
-    let combined = if dir_bytes.is_empty() {
-        all
-    } else {
-        let mut out = all;
-        out.extend_from_slice(b"\n--- android.log ---\n");
-        out.extend_from_slice(&dir_bytes);
-        out
-    };
     if combined.len() <= max_bytes {
         String::from_utf8_lossy(&combined).into_owned()
     } else {
@@ -300,6 +327,35 @@ mod tests {
         let newest = fs::read_to_string(&path).unwrap();
         assert!(newest.contains("event 19"));
         assert!(newest.lines().all(|l| serde_json::from_str::<Value>(l).is_ok()));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn log_tails_are_independent_per_source() {
+        let d = temp();
+        fs::write(d.join("openwave.log.1"), "RUST_OLD\n").unwrap();
+        fs::write(d.join("openwave.log"), "RUST_NEW\n").unwrap();
+        fs::write(d.join("android.log.1"), "KOTLIN_OLD\n").unwrap();
+        fs::write(d.join("android.log"), "KOTLIN_NEW\n").unwrap();
+        let rust = tail_logs(&d, LOG_FILE, LOG_BACKUPS, 1024);
+        let android = tail_logs(&d, ANDROID_LOG_FILE, ANDROID_LOG_BACKUPS, 1024);
+        assert!(rust.contains("RUST_OLD") && rust.contains("RUST_NEW"));
+        assert!(!rust.contains("KOTLIN"));
+        assert!(android.contains("KOTLIN_OLD") && android.contains("KOTLIN_NEW"));
+        assert!(!android.contains("RUST"));
+        let tiny = tail_logs(&d, LOG_FILE, LOG_BACKUPS, 9);
+        assert_eq!(tiny.len(), 9);
+        assert!(tiny.ends_with("RUST_NEW\n"));
+        // A bloated android.log (well past the per-source quota) must not displace Rust lines;
+        // the Android tail is clamped to the newest bytes of its own rotated files.
+        fs::write(d.join("android.log"), "NOISE\n".repeat(40_000) + "ANDROID_END\n").unwrap();
+        fs::write(d.join("android.log.2"), "ANDROID_OLDER\n").unwrap();
+        let rust_after = tail_logs(&d, LOG_FILE, LOG_BACKUPS, 1024);
+        assert_eq!(rust_after, rust, "Rust tail is unaffected by Kotlin log size");
+        let android_after = tail_logs(&d, ANDROID_LOG_FILE, ANDROID_LOG_BACKUPS, 64);
+        assert_eq!(android_after.len(), 64);
+        assert!(android_after.ends_with("ANDROID_END\n"));
+        assert!(!android_after.contains("RUST"));
         let _ = fs::remove_dir_all(&d);
     }
 

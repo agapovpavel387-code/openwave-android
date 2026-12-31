@@ -36,6 +36,12 @@ pub(super) fn start_current(start_secs: f64, autoplay: bool) {
 }
 
 async fn load_task(generation: u64, track: Track, start: f64, autoplay: bool, fresh: bool) {
+    let started = std::time::Instant::now();
+    crate::logging::info_data(
+        "player",
+        "load_start",
+        serde_json::json!({ "generation": generation, "track": track.id.as_str(), "fresh": fresh }),
+    );
     let quality = store::settings().get().quality();
     // The retry must not get the address that just failed from the backend's memory.
     let result = if fresh {
@@ -56,6 +62,14 @@ async fn load_task(generation: u64, track: Track, start: f64, autoplay: bool, fr
     }
     match result {
         Ok(stream) => {
+            crate::logging::info_data(
+                "player",
+                "load_resolved",
+                serde_json::json!({
+                    "generation": generation,
+                    "elapsed_ms": started.elapsed().as_millis() as u64,
+                }),
+            );
             with_core(|c| c.loaded = true);
             engine::set_metadata(&track);
             engine::load(generation, &stream.url, &stream.mime, start, autoplay);
@@ -64,7 +78,18 @@ async fn load_task(generation: u64, track: Track, start: f64, autoplay: bool, fr
             }
             prefetch_next();
         }
-        Err(e) => on_failure(generation, &track, start, e.user_message()),
+        Err(e) => {
+            crate::logging::warn_data(
+                "player",
+                "load_failed",
+                serde_json::json!({
+                    "generation": generation,
+                    "elapsed_ms": started.elapsed().as_millis() as u64,
+                    "error": e.code(),
+                }),
+            );
+            on_failure(generation, &track, start, e.user_message())
+        }
     }
 }
 

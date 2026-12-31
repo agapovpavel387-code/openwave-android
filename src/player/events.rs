@@ -62,6 +62,11 @@ fn on_state(state: AudioState) {
     let active = STATUS.peek().is_active();
     match state {
         AudioState::Playing => {
+            crate::logging::info_data(
+                "player",
+                "state_playing",
+                serde_json::json!({ "generation": with_core(|c| c.generation) }),
+            );
             set_status(Status::Playing);
             session::record_play_once();
             with_core(|c| {
@@ -71,11 +76,30 @@ fn on_state(state: AudioState) {
         }
         AudioState::Buffering if active => set_status(Status::Buffering),
         AudioState::Paused if active => {
+            crate::logging::info_data(
+                "player",
+                "state_paused",
+                serde_json::json!({ "generation": with_core(|c| c.generation) }),
+            );
             set_status(Status::Paused);
             session::persist_now();
         }
-        AudioState::Ended if super::sleep::stop_at_track_end() => pause(),
-        AudioState::Ended => advance(true),
+        AudioState::Ended if super::sleep::stop_at_track_end() => {
+            crate::logging::info_data(
+                "player",
+                "ended",
+                serde_json::json!({ "generation": with_core(|c| c.generation), "sleep_timer": true }),
+            );
+            pause();
+        }
+        AudioState::Ended => {
+            crate::logging::info_data(
+                "player",
+                "ended",
+                serde_json::json!({ "generation": with_core(|c| c.generation) }),
+            );
+            advance(true);
+        }
         _ => {}
     }
 }

@@ -183,6 +183,12 @@ pub(crate) async fn device_info() -> Option<serde_json::Value> {
     serde_json::from_str(&out).ok()
 }
 
+/// Snapshot of Activity playback/download services, locks and visualizer for bug reports.
+pub(crate) async fn app_state() -> Option<serde_json::Value> {
+    let out = request("appState", "{}").await?;
+    serde_json::from_str(&out).ok()
+}
+
 /// Take text delivered by intents since the last call (drained by the link inbox).
 pub(crate) fn take_intent_texts() -> Vec<String> {
     let mut texts = INTENT_TEXTS

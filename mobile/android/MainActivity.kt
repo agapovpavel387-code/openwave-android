@@ -494,6 +494,8 @@ class MainActivity : WryActivity() {
     companion object {
         @Volatile
         var current: MainActivity? = null
+        @Volatile
+        var isForeground: Boolean = false
     }
 }
 
@@ -586,7 +588,9 @@ class OpenWaveHost(private val appContext: Context) {
     fun platformCall(requestId: Long, action: String, payload: String) {
         Handler(Looper.getMainLooper()).post {
             try {
-                if (action != "logPcDownload") {
+                if (action != "logPcDownload" && action != "downloadService" &&
+                    action != "freeSpace" && action != "appState"
+                ) {
                     DiagLog.i("host", "platformCall $action${if (requestId > 0) " request=$requestId" else ""}")
                 }
                 when (action) {
@@ -677,7 +681,6 @@ class OpenWaveHost(private val appContext: Context) {
                         } catch (_: Throwable) {
                             appContext.filesDir.usableSpace
                         }
-                        DiagLog.i("host", "freeSpace bytes=$free")
                         OpenWaveBridge.nativeOnPlatformResult(requestId, free.toString())
                     }
                     "logPcDownload" -> {
@@ -689,6 +692,15 @@ class OpenWaveHost(private val appContext: Context) {
                         DiagLog.i("download", line)
                     }
                     "downloadService" -> OpenWaveDownloadService.syncFromEngine(appContext, payload)
+                    "appState" -> {
+                        val out = JSONObject()
+                        out.put("activity_foreground", MainActivity.isForeground)
+                        out.put("playback_service", OpenWavePlaybackService.active != null)
+                        OpenWavePlaybackService.active?.let { out.put("playback", it.stateSnapshot()) }
+                        out.put("download_service", OpenWaveDownloadService.active != null)
+                        OpenWaveDownloadService.active?.let { out.put("download", it.stateSnapshot()) }
+                        OpenWaveBridge.nativeOnPlatformResult(requestId, out.toString())
+                    }
                     "requestAudioPermission" -> {
                         val activity = MainActivity.current
                         if (activity != null) {

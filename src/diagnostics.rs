@@ -11,7 +11,9 @@ use crate::store::library::Library;
 use crate::sync::state::SyncState;
 
 pub const REPORT_DIR: &str = "bug-reports";
-const MAX_LOG_CHARS: usize = 160 * 1024;
+/// Independent quotas: a noisy android.log must never hide Rust playback/sync events.
+const RUST_LOG_TAIL_BYTES: usize = 128 * 1024;
+const ANDROID_LOG_TAIL_BYTES: usize = 128 * 1024;
 
 pub struct BugReport {
     pub path: PathBuf,
@@ -103,6 +105,9 @@ async fn platform_snapshot(dir: &Path) -> Value {
         if let Some(free) = crate::platform::android::free_space(dir).await {
             map.insert("free_bytes".into(), free.into());
         }
+        if let Some(state) = crate::platform::android::app_state().await {
+            map.insert("app_state".into(), state);
+        }
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -130,7 +135,13 @@ pub async fn create_bug_report(dir: &Path, complaint: &str) -> Result<BugReport,
     if crash_tail.len() > 16 * 1024 {
         crash_tail = crash_tail[crash_tail.len() - 16 * 1024..].to_owned();
     }
-    let logs = logging::tail_text(MAX_LOG_CHARS);
+    let rust_logs = logging::tail_rust_text(RUST_LOG_TAIL_BYTES);
+    let android_logs = logging::tail_android_text(ANDROID_LOG_TAIL_BYTES);
+    let logs = format!(
+        "--- openwave.log ---\n{}\n--- android.log ---\n{}",
+        rust_logs.trim_end(),
+        android_logs.trim_end(),
+    );
     let text = format!(
         "OpenWave bug report\n\
          Created: {}\n\
