@@ -1,4 +1,4 @@
-# OpenWave Android 0.2.8-beta.6 — «Аудио с ПК»
+# OpenWave Android 0.2.9-beta.1 — «Аудио с ПК»
 
 > **Примечание для публичного репозитория.** Это отчёт о внутренней приёмке и техническая
 > спецификация подсистемы PC-аудио. Хеши коммитов ниже относятся к приватной истории разработки
@@ -10,24 +10,29 @@ Feature-релиз подсистемы сохранения PC-локально
 (массовой загрузке новый QR не нужен — используется сохранённый `media_server` из
 `sync-state.json`). В `0.2.8-beta.4` закрыты P2 и P3-2/P3-8; в `0.2.8-beta.5` — найденный на
 живой приёмке дефект монитора сети (авиарежим не ставил активную загрузку на паузу).
-`0.2.8-beta.6` не меняет PC-audio: добавлены автопоиск ПК в Wi-Fi для синхронизации и
-инструкция/установщик для обхода блокировки APK на Android. Синхронизация и PC-аудио требуют
-**OpenWave Windows Desktop Companion — Experimental Beta 0.2.8-beta.6** из этого же релиза
-(upstream OpenWave 0.2.7 не содержит sync/media-сервер).
+`0.2.9-beta.1` (beta.7) меняет фоновую работу закачки ради батареи: `WakeLock`/`WifiLock`
+удерживаются только во время активной передачи (`running`), без low-latency Wi-Fi; очередь
+`waiting/paused/stop` не держит foreground-сервис и локи, а проверка ПК идёт только при
+открытом приложении с экспоненциальным backoff. В уведомлении закачки добавлены Pause/Cancel
+(JNI-действия в Rust), опрос сети/Back/клавиатуры переведён на событийные каналы, а для
+больших очередей показывается оценка объёма/времени и совет скачивать на зарядке.
+Синхронизация и PC-аудио требуют **OpenWave Windows Desktop Companion — Experimental Beta
+0.2.9-beta.1** из этого же релиза (upstream OpenWave 0.2.7 не содержит sync/media-сервер).
 
-## Актуальная сборка (0.2.8-beta.6)
+## Актуальная сборка (0.2.9-beta.1)
 
-- APK: `OpenWave-Android-0.2.8-beta.6-arm64-v8a-release.apk` (asset релиза; локально — `dist/`)
-- Размер: 23 362 068 байт (22.28 МБ), только `arm64-v8a`
-- SHA-256: `a921a2498e325dbde491f1f7f0bb7726f012e5ddf43d9cd7f1b25899225133d3`
-- Build reference: `be3371bfec01` (приватная история разработки; не коммит публичного `main`)
-- Комплект рассылки: `OpenWave-Android-0.2.8-beta.6-first-beta.zip` (asset релиза)
-  (22 143 770 байт, SHA-256 `4e33f94fb965360d4e20a9f5454475973e54597e3620f661a3946ab3be7c505f`)
-- versionName `0.2.8-beta.6`, versionCode `20806`, applicationId `app.openwave.player`
+- APK: `OpenWave-Android-0.2.9-beta.1-arm64-v8a-release.apk` (asset релиза; локально — `dist/`)
+- Размер: 23 466 328 байт (22.38 МБ), только `arm64-v8a`
+- SHA-256: `4c49c5356f0794d4d127ac01c20d918b0635b8e6ec3cfae290141e3f756ce6c4`
+- Build reference: `668bc5c40e07` (публичный коммит кода; docs/release-коммит может быть новее)
+- Комплект рассылки: `OpenWave-Android-0.2.9-beta.1-first-beta.zip` (asset релиза; SHA-256 — в
+  `SHA256SUMS` релиза)
+- versionName `0.2.9-beta.1`, versionCode `20901`, applicationId `app.openwave.player`
 - Подпись V2: постоянный release-keystore `CN=OpenWave Beta`, SHA-256
   `a151114523d94df992e798a972212b89e502aed08fd0a63bb231ae0649bd2b4f`
-- `cargo test`: **306 passed, 0 failed, 2 ignored**
-- Живая приёмка §5 выполнена на `0.2.8-beta.5` (см. ниже); PC-audio код с тех пор не менялся.
+- `cargo test`: **318 passed, 0 failed, 2 ignored** (Desktop baseline)
+- Живая приёмка §5 выполнена на `0.2.8-beta.5` (см. ниже); PC-audio код с тех пор менялся
+  только в части батареи/уведомлений beta.7 и требует приёмочного прогона beta.7.
 
 ## Предыдущая сборка (0.2.8-beta.5)
 
