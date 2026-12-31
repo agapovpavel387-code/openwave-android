@@ -147,6 +147,7 @@ pub fn App() -> Element {
     crate::features::discord::use_discord_presence();
     use_hook(crate::features::downloads::refresh);
     use_hook(crate::features::pc_downloads::boot);
+    use_hook(crate::player::wave::boot);
 
     // Desktop injects the styles through the window config; mobile has no such hook, so the page
     // carries them. `dangerous_inner_html` keeps the compiled CSS verbatim (it contains `>` etc.).
@@ -164,6 +165,7 @@ pub fn App() -> Element {
         crate::theme::Backdrop {}
         Router::<Route> {}
         crate::features::pc_downloads_ui::PcOfferDialog {}
+        crate::features::wave::WaveSheet {}
         ToastHost {}
     }
 }

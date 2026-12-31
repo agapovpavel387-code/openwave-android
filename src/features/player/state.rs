@@ -87,7 +87,9 @@ pub fn toggle_visualizer() {
 
 /// Close the topmost open surface. Returns whether something was closed (Esc handling).
 pub fn close_top_overlay() -> bool {
-    if *SHORTCUTS_OPEN.peek() {
+    if *crate::player::wave::WAVE_OPEN.peek() {
+        *crate::player::wave::WAVE_OPEN.write() = false;
+    } else if *SHORTCUTS_OPEN.peek() {
         *SHORTCUTS_OPEN.write() = false;
     } else if DRAWER.peek().is_some() {
         *DRAWER.write() = None;

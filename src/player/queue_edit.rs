@@ -83,6 +83,7 @@ fn drop_index(queue: &Queue, uid: u64, before: u64) -> Option<usize> {
 
 /// "Sırayı temizle": keeps only the playing song (everything when nothing plays).
 pub fn clear_queue() {
+    super::wave::deactivate();
     let q = QUEUE.peek().clone();
     if q.current().is_some() && *STATUS.peek() != Status::Idle {
         commit_queue(q.clear_upcoming());

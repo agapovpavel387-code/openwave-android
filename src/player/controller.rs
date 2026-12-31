@@ -147,6 +147,7 @@ pub(super) fn commit_queue(next: Queue) {
 
 /// Replace the queue with `tracks` and start playing at `start`.
 pub fn play_now(tracks: &[Track], start: usize) {
+    super::wave::deactivate();
     with_core(|c| c.play_request += 1);
     let next = QUEUE.peek().play_now(tracks, start, fresh_seed());
     let empty = next.is_empty();
@@ -160,6 +161,7 @@ pub fn play_now(tracks: &[Track], start: usize) {
 
 /// Listen together (guest): replace the queue with `tracks` and start the first at `secs`.
 pub fn play_now_at(tracks: &[Track], secs: f64, autoplay: bool) {
+    super::wave::deactivate();
     with_core(|c| c.play_request += 1);
     let next = QUEUE.peek().play_now(tracks, 0, fresh_seed());
     let empty = next.is_empty();

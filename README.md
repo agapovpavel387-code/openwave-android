@@ -109,6 +109,11 @@ Current release: **[OpenWave for Android 0.2.8-beta.6 — closed beta](https://g
   network with an encrypted manifest/chunks, resumable `.part` files, persistent queue,
   Wi-Fi-only mode, pause/resume on network or PC changes, batch relink and a dedicated `dataSync`
   foreground service.
+- **Wave (endless mood radio).** A personal station that never runs out: pick a mood/colour
+  (calm, focus, happy, energy, romance, sad, night), tune **energy** and **familiarity**, and use
+  “More like this” / “Less like this” to steer future picks. Ranking runs locally with transparent
+  heuristics (catalog radio + mood search + local library fallback when offline); preferences and
+  feedback stay in `wave-state.json` on the device. See [docs/WAVE.md](docs/WAVE.md).
 - **On-device diagnostics.** Local JSONL/text logs with rotation, verbose debug toggle, optional
   complaint text and a bug-report export through SAF. Nothing is uploaded automatically; secrets,
   tokens and clipboard contents are not written into reports.

@@ -9,6 +9,7 @@ use super::recommend::{GenreRows, Recommended};
 use super::row::RowHeading;
 use super::sections::{Mixes, TrackCards};
 use super::welcome::{finish_onboarding, ActionCards, WelcomeCard};
+use crate::features::wave::WaveCard;
 use crate::features::shell::pages::Page;
 use crate::features::shell::slots::OPEN_IMPORT;
 use crate::features::tracks::state::library;
@@ -69,6 +70,7 @@ pub fn Home() -> Element {
                     ActionCards {}
                 }
             }
+            WaveCard {}
             if !seeds.is_empty() {
                 if custom.home_recommended {
                     Recommended {}

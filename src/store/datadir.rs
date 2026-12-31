@@ -14,7 +14,7 @@ pub const OPEN_LINK: &str = "open-link.txt";
 
 /// Base names of the documents OpenWave keeps in its data directory (each may also exist with a
 /// `.tmp`, `.bak`, `.corrupt-*` or `.quarantine-*` suffix).
-pub const OWN_FILES: [&str; 12] = [
+pub const OWN_FILES: [&str; 13] = [
     "settings.json",
     "library.json",
     "last-queue.json",
@@ -25,6 +25,7 @@ pub const OWN_FILES: [&str; 12] = [
     "local-files.json",
     "sync-state.json",
     "pc-downloads.json",
+    "wave-state.json",
     OPEN_LINK,
     crate::backend::spotify_auth::FILE,
 ];

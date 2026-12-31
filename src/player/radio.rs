@@ -104,6 +104,9 @@ pub(super) fn queue_similar(seed: Track) {
 }
 
 pub(super) fn on_queue_end() {
+    if super::wave::on_queue_end() {
+        return;
+    }
     set_status(Status::Paused);
     with_core(|c| c.ended = true);
     let settings = store::settings().get();

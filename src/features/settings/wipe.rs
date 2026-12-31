@@ -216,6 +216,7 @@ mod tests {
             "bin/new-yt-dlp.exe",
             "sync-state.json",
             "pc-downloads.json",
+            "wave-state.json",
             "imports/local-track.mp3",
             "imports/local-track.part",
             "imports/nested/track.m4a",
@@ -235,7 +236,7 @@ mod tests {
         touch(&d.join("cache/notes.txt"));
 
         let r = wipe_own_data(&d).expect("wipe");
-        assert_eq!(r.deleted, 26);
+        assert_eq!(r.deleted, 27);
         assert!(r.locked.is_empty());
         for gone in [
             "settings.json",
@@ -245,6 +246,7 @@ mod tests {
             "crash.log",
             "sync-state.json",
             "pc-downloads.json",
+            "wave-state.json",
             "imports",
             "sync-backups",
             "export-tmp",

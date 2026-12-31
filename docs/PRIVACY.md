@@ -65,9 +65,18 @@ Listen together or desktop self-update; the Windows Desktop Companion still cont
 upstream desktop features and contacts the corresponding upstream services only when you use them.
 
 On Android, playback and sync data stay in app-private storage (`filesDir/OpenWave`, for example
-`settings.json`, library/caches, `imports/`, `sync-backups/`, `sync-state.json`, `logs/` and
+`settings.json`, library/caches, `imports/`, `sync-backups/`, `sync-state.json`, `wave-state.json`, `logs/` and
 `bug-reports/`). Uninstalling the app or **Delete all my data** removes them (exported backups and
 bug reports you saved elsewhere remain yours).
+
+### Wave profile
+
+Wave stores its selected mood/colour, energy/familiarity preferences and a local per-mood
+feedback map (track/artist weights from “More like this” / “Less like this”) in
+`wave-state.json` inside the app's data directory. It is used only to rank Wave suggestions on
+this device; it is not uploaded, not logged and is wiped by **Delete all my data**. Wave does not
+add any new network destination: it uses the catalog/radio/search endpoints already listed above,
+plus local library tracks when offline.
 
 ### Diagnostics, logs and bug reports
 

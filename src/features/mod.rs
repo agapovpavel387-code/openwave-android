@@ -23,5 +23,6 @@ pub mod pc_downloads;
 pub mod pc_downloads_ui;
 pub mod sync;
 pub mod tracks;
+pub mod wave;
 /// Desktop-only: installs a Windows setup / opens the release page. App stores update a mobile app.
 pub mod update;

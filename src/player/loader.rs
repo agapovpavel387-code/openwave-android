@@ -132,6 +132,7 @@ pub(super) fn prefetch_next() {
     if near_end {
         super::radio::prefetch_radio();
     }
+    super::wave::ensure_ahead();
 }
 
 /// Look up stream addresses for songs the user is likely to play next (Home "continue" and the

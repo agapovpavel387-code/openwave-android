@@ -7,6 +7,16 @@ the upstream OpenWave desktop changelog for the shared 0.2.7 baseline. The forma
 
 ## [Unreleased]
 
+### Added (Wave — endless mood radio)
+
+- **Wave** card on Home and tuning sheet: seven mood/colour presets, energy and familiarity
+  sliders, “More like this” / “Less like this” feedback that learns per mood, endless queue
+  refill with local ranking from catalog radio + mood search + local-library fallback.
+- Local `wave-state.json` (additive, schema_version 1) for preferences and per-mood feedback;
+  no new network destinations or telemetry. Documented in `docs/WAVE.md` and `docs/PRIVACY.md`.
+  Unit tests for ranking, mood/energy/familiarity effects, exclusions/diversity, persistence and
+  offline fallback.
+
 ### Added (GitHub public release preparation)
 
 - Public repository for the independent **OpenWave for Android** fork: English main README with
