@@ -2,11 +2,11 @@
 
 use std::time::{Duration, Instant};
 
-use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 use serde_json::json;
 
 use super::engine;
+use super::shared;
 
 /// Length of the volume fade before the pause.
 const FADE: Duration = Duration::from_secs(4);
@@ -71,22 +71,31 @@ fn bump() -> u64 {
 
 pub fn cancel() {
     bump();
-    *SLEEP.write() = None;
-    *MINUTES_LEFT.write() = None;
+    shared::update(|l| {
+        l.sleep = None;
+        l.minutes_left = None;
+    });
+    shared::publish();
 }
 
 pub fn end_of_track() {
     bump();
-    *SLEEP.write() = Some(Sleep::EndOfTrack);
-    *MINUTES_LEFT.write() = None;
+    shared::update(|l| {
+        l.sleep = Some(Sleep::EndOfTrack);
+        l.minutes_left = None;
+    });
+    shared::publish();
 }
 
 pub fn after_minutes(minutes: u64) {
     let gen = bump();
     let at = Instant::now() + Duration::from_secs(minutes * 60);
-    *SLEEP.write() = Some(Sleep::At(at));
-    *MINUTES_LEFT.write() = Some(minutes);
-    spawn_forever(async move {
+    shared::update(|l| {
+        l.sleep = Some(Sleep::At(at));
+        l.minutes_left = Some(minutes);
+    });
+    shared::publish();
+    shared::spawn_player_task(async move {
         loop {
             let now = Instant::now();
             if GENERATION.load(std::sync::atomic::Ordering::Relaxed) != gen {
@@ -96,21 +105,26 @@ pub fn after_minutes(minutes: u64) {
             if now >= fade_at {
                 break;
             }
-            *MINUTES_LEFT.write() = Some(minutes_left(at, now));
+            let left = Some(minutes_left(at, now));
+            shared::update(|l| l.minutes_left = left);
+            shared::publish();
             tokio::time::sleep(TICK.min(fade_at - now)).await;
         }
         engine::send(json!({ "c": "fade_pause", "secs": FADE.as_secs_f64() }));
         tokio::time::sleep(FADE).await;
         if GENERATION.load(std::sync::atomic::Ordering::Relaxed) == gen {
-            *SLEEP.write() = None;
-            *MINUTES_LEFT.write() = None;
+            shared::update(|l| {
+                l.sleep = None;
+                l.minutes_left = None;
+            });
+            shared::publish();
         }
     });
 }
 
 /// Called when a song ends on its own: `true` means stop here instead of moving on.
 pub fn stop_at_track_end() -> bool {
-    if *SLEEP.peek() != Some(Sleep::EndOfTrack) {
+    if !matches!(shared::snapshot().sleep, Some(Sleep::EndOfTrack)) {
         return false;
     }
     cancel();

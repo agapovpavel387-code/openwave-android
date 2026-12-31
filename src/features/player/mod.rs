@@ -38,6 +38,11 @@ pub fn PlayerRoot() -> Element {
     #[cfg(not(ow_mobile))]
     let window = use_window();
     use_hook(session::restore);
+    // Background state sync: mirrors raw-tokio playback changes into Dioxus signals when the
+    // runtime resumes polling (no-op while already in sync on the foreground thread).
+    use_future(|| async {
+        crate::player::shared::ui_sync_loop().await;
+    });
     use_future(|| async {
         engine::run_events(controller::handle_event).await;
     });

@@ -36,7 +36,8 @@ static TOASTS: GlobalSignal<Vec<ToastItem>> = Signal::global(Vec::new);
 static NEXT_TOAST: AtomicU64 = AtomicU64::new(1);
 const MAX_VISIBLE: usize = 4;
 
-pub fn toast_kind(kind: ToastKind, text: impl Into<String>) {
+/// Add a toast from the Dioxus runtime thread (immediate).
+pub(crate) fn show_local(kind: ToastKind, text: impl Into<String>) {
     let item = ToastItem {
         id: NEXT_TOAST.fetch_add(1, Ordering::Relaxed),
         kind,
@@ -47,6 +48,14 @@ pub fn toast_kind(kind: ToastKind, text: impl Into<String>) {
         let excess = list.len().saturating_sub(MAX_VISIBLE);
         list.drain(..excess);
     });
+}
+
+pub fn toast_kind(kind: ToastKind, text: impl Into<String>) {
+    if crate::player::shared::on_dioxus() {
+        show_local(kind, text);
+    } else {
+        crate::player::shared::queue_toast(kind, text.into());
+    }
 }
 
 pub fn toast(text: impl Into<String>) {

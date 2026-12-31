@@ -1,8 +1,8 @@
 //! Reacting to messages from the audio bridge.
 
 use super::controller::{
-    advance, current_track, on_failure, pause, set_status, with_core, Status, DURATION, MUTED,
-    POSITION, STATUS, VOLUME,
+    advance, current_track, on_failure, pause, position, set_duration, set_muted_state,
+    set_position, set_status, set_volume_state, status, with_core, Status,
 };
 use super::engine::{AudioEvent, AudioState};
 use super::session;
@@ -23,13 +23,13 @@ pub fn handle_event(event: AudioEvent) {
         AudioEvent::State { s, .. } => on_state(s),
         AudioEvent::Error { g, .. } => {
             if let Some(track) = current_track() {
-                let at = *POSITION.peek();
+                let at = position();
                 on_failure(g, &track, at, MediaError::Unavailable.user_message());
             }
         }
         AudioEvent::Vol { v, muted } => {
-            *VOLUME.write() = v;
-            *MUTED.write() = muted;
+            set_volume_state(v);
+            set_muted_state(muted);
         }
         AudioEvent::FxFailed => {
             crate::ui::toast_error(crate::i18n::t("fx.error.unavailable"));
@@ -40,18 +40,21 @@ pub fn handle_event(event: AudioEvent) {
             }
         }
         AudioEvent::Viz { bars } => {
-            let previous = super::visualizer::BARS_DATA.peek().clone();
-            *super::visualizer::BARS_DATA.write() =
-                super::visualizer::to_bars(&bars, &previous);
+            // Spectrum bars only matter to the visible UI; drop them in background tasks.
+            if crate::player::shared::on_dioxus() {
+                let previous = super::visualizer::BARS_DATA.peek().clone();
+                *super::visualizer::BARS_DATA.write() =
+                    super::visualizer::to_bars(&bars, &previous);
+            }
         }
     }
 }
 
 fn on_time(pos: f64, dur: Option<f64>) {
-    *POSITION.write() = pos;
+    set_position(pos);
     if let Some(d) = dur {
-        if (*DURATION.peek() - d).abs() > 0.5 {
-            *DURATION.write() = d;
+        if (super::controller::duration() - d).abs() > 0.5 {
+            set_duration(d);
         }
     }
     session::position_tick();
@@ -59,7 +62,7 @@ fn on_time(pos: f64, dur: Option<f64>) {
 }
 
 fn on_state(state: AudioState) {
-    let active = STATUS.peek().is_active();
+    let active = status().is_active();
     match state {
         AudioState::Playing => {
             crate::logging::info_data(
@@ -67,6 +70,10 @@ fn on_state(state: AudioState) {
                 "state_playing",
                 serde_json::json!({ "generation": with_core(|c| c.generation) }),
             );
+            super::shared::diag(&format!(
+                "state_playing generation={}",
+                with_core(|c| c.generation)
+            ));
             set_status(Status::Playing);
             session::record_play_once();
             with_core(|c| {
@@ -98,6 +105,10 @@ fn on_state(state: AudioState) {
                 "ended",
                 serde_json::json!({ "generation": with_core(|c| c.generation) }),
             );
+            super::shared::diag(&format!(
+                "ended generation={}",
+                with_core(|c| c.generation)
+            ));
             advance(true);
         }
         _ => {}

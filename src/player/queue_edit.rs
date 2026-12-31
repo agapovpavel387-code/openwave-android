@@ -1,25 +1,26 @@
 //! Queue editing exposed to the UI: shuffle, repeat, remove, reorder (drag or menu) and clear.
 
-use super::controller::{commit_queue, start_current, stop_engine, Status, QUEUE, STATUS};
+use super::controller::{
+    commit_queue, queue_snapshot, start_current, status, stop_engine, Status,
+};
 use super::queue::{fresh_seed, Queue};
-use dioxus::prelude::ReadableExt;
 
 pub fn toggle_shuffle() {
-    let q = QUEUE.peek().clone();
+    let q = queue_snapshot();
     let on = !q.shuffle();
     commit_queue(q.set_shuffle(on, fresh_seed()));
 }
 
 pub fn cycle_repeat() {
-    let q = QUEUE.peek().cycle_repeat();
+    let q = queue_snapshot().cycle_repeat();
     commit_queue(q);
 }
 
 /// Remove an entry; removing the playing one moves on to the following entry. Removing the last
 /// playing entry stops playback and leaves the new last entry as the (idle) current one.
 pub fn remove_uid(uid: u64) {
-    let before = QUEUE.peek().clone();
-    let was_active = STATUS.peek().is_active();
+    let before = queue_snapshot();
+    let was_active = status().is_active();
     commit_queue(before.remove(uid));
     match removal_outcome(&before, uid) {
         Removal::PlayFollowing => start_current(0.0, was_active),
@@ -50,7 +51,7 @@ pub(super) fn removal_outcome(queue: &Queue, uid: u64) -> Removal {
 
 /// Move an entry by `delta` places (keyboard-accessible reorder).
 pub fn move_uid_by(uid: u64, delta: isize) {
-    let q = QUEUE.peek().clone();
+    let q = queue_snapshot();
     let Some(from) = q.entries().iter().position(|e| e.uid == uid) else {
         return;
     };
@@ -62,7 +63,7 @@ pub fn move_uid_by(uid: u64, delta: isize) {
 
 /// Drop `uid` in front of `before` (0 = at the end), as reported by the drag script.
 pub fn move_uid_before(uid: u64, before: u64) {
-    let q = QUEUE.peek().clone();
+    let q = queue_snapshot();
     let Some(to) = drop_index(&q, uid, before) else {
         return;
     };
@@ -84,8 +85,8 @@ fn drop_index(queue: &Queue, uid: u64, before: u64) -> Option<usize> {
 /// "Sırayı temizle": keeps only the playing song (everything when nothing plays).
 pub fn clear_queue() {
     super::wave::deactivate();
-    let q = QUEUE.peek().clone();
-    if q.current().is_some() && *STATUS.peek() != Status::Idle {
+    let q = queue_snapshot();
+    if q.current().is_some() && status() != Status::Idle {
         commit_queue(q.clear_upcoming());
     } else {
         commit_queue(q.clear());

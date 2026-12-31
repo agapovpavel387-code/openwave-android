@@ -1,10 +1,9 @@
 //! Getting the current queue entry into the engine: asking the backend for a stream address, the
 //! one retry, skipping a song that cannot be played, prefetching the next one and stopping.
 
-use dioxus::core::spawn_forever;
-use dioxus::prelude::*;
-
-use super::controller::{advance, set_status, with_core, Status, DURATION, POSITION, QUEUE};
+use super::controller::{
+    advance, set_duration, set_position, set_status, with_core, Status,
+};
 use super::policy::{self, Failure};
 use super::queue::Repeat;
 use super::{controller::current_track, engine};
@@ -29,10 +28,10 @@ pub(super) fn start_current(start_secs: f64, autoplay: bool) {
         c.ended = false;
         c.generation
     });
-    *POSITION.write() = start_secs;
-    *DURATION.write() = track.duration_ms as f64 / 1000.0;
+    set_position(start_secs);
+    set_duration(track.duration_ms as f64 / 1000.0);
     set_status(Status::Loading);
-    spawn_forever(load_task(generation, track, start_secs, autoplay, false));
+    super::shared::spawn_player_task(load_task(generation, track, start_secs, autoplay, false));
 }
 
 async fn load_task(generation: u64, track: Track, start: f64, autoplay: bool, fresh: bool) {
@@ -42,6 +41,10 @@ async fn load_task(generation: u64, track: Track, start: f64, autoplay: bool, fr
         "load_start",
         serde_json::json!({ "generation": generation, "track": track.id.as_str(), "fresh": fresh }),
     );
+    super::shared::diag(&format!(
+        "load_start generation={generation} fresh={fresh} track={}",
+        track.id
+    ));
     let quality = store::settings().get().quality();
     // The retry must not get the address that just failed from the backend's memory.
     let result = if fresh {
@@ -70,6 +73,10 @@ async fn load_task(generation: u64, track: Track, start: f64, autoplay: bool, fr
                     "elapsed_ms": started.elapsed().as_millis() as u64,
                 }),
             );
+            super::shared::diag(&format!(
+                "load_resolved generation={generation} elapsed_ms={}",
+                started.elapsed().as_millis()
+            ));
             with_core(|c| c.loaded = true);
             engine::set_metadata(&track);
             engine::load(generation, &stream.url, &stream.mime, start, autoplay);
@@ -88,6 +95,10 @@ async fn load_task(generation: u64, track: Track, start: f64, autoplay: bool, fr
                     "error": e.code(),
                 }),
             );
+            super::shared::diag(&format!(
+                "load_failed generation={generation} error={}",
+                e.code()
+            ));
             on_failure(generation, &track, start, e.user_message())
         }
     }
@@ -101,12 +112,12 @@ pub(super) fn on_failure(generation: u64, track: &Track, start: f64, detail: Str
     let step = policy::failure_step(retried, streak);
     if step == Failure::Retry {
         with_core(|c| c.retried = true);
-        spawn_forever(load_task(generation, track.clone(), start, true, true));
+        super::shared::spawn_player_task(load_task(generation, track.clone(), start, true, true));
         return;
     }
     with_core(|c| c.fail_streak += 1);
     let skipping = step == Failure::Skip && {
-        let queue = QUEUE.peek();
+        let queue = super::controller::queue_snapshot();
         !queue.upcoming().is_empty() || (queue.repeat() == Repeat::All && queue.len() > 1)
     };
     let mut msg = format!("\"{}\": {detail}", track.title);
@@ -144,13 +155,12 @@ pub(super) fn online_ids<'a>(tracks: impl Iterator<Item = &'a Track>, limit: usi
 }
 
 pub(super) fn prefetch_next() {
-    let queue = QUEUE.peek();
+    let queue = super::controller::queue_snapshot();
     if queue.repeat() == Repeat::One {
         return;
     }
     let near_end = queue.upcoming().len() <= 1;
     let ids = online_ids(queue.upcoming().iter().map(|e| &e.track), PREFETCH_AHEAD);
-    drop(queue);
     if !ids.is_empty() {
         api::prefetch(&ids, store::settings().get().quality());
     }
@@ -176,8 +186,8 @@ pub(super) fn stop_engine() {
         c.resume_secs = 0.0;
     });
     engine::stop();
-    *POSITION.write() = 0.0;
-    *DURATION.write() = 0.0;
+    set_position(0.0);
+    set_duration(0.0);
     set_status(Status::Idle);
 }
 

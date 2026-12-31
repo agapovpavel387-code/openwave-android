@@ -1,12 +1,10 @@
 //! "Autoplay similar": when the queue ends, fetch songs like the last one and keep playing.
 
-use dioxus::core::spawn_forever;
-use dioxus::prelude::*;
 use std::collections::HashSet;
 use std::sync::Mutex;
 
 use super::controller::{
-    advance, commit_queue, current_track, set_status, with_core, Status, QUEUE, STATUS,
+    advance, commit_queue, current_track, queue_snapshot, set_status, status, with_core, Status,
 };
 use super::policy;
 use super::queue::{Queue, Repeat};
@@ -26,7 +24,7 @@ static AHEAD_FOR: Mutex<Option<String>> = Mutex::new(None);
 /// While the second-to-last or last song of the queue plays, look the next batch up so the end of the queue does
 /// not wait for the catalog (measured about 0.8 to 1.1 s).
 pub(super) fn prefetch_radio() {
-    let queue = QUEUE.peek();
+    let queue = queue_snapshot();
     if queue.upcoming().len() > 1 || queue.repeat() != Repeat::Off {
         return;
     }
@@ -36,7 +34,6 @@ pub(super) fn prefetch_radio() {
         .last()
         .map(|e| e.track.clone())
         .or_else(|| queue.current().map(|e| e.track.clone()));
-    drop(queue);
     let Some(track) = seed else { return };
     if !store::settings().get().autoplay_similar || track.is_local() {
         return;
@@ -58,7 +55,7 @@ pub(super) fn prefetch_radio() {
     *AHEAD_FOR
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(id.clone());
-    spawn_forever(async move {
+    super::shared::spawn_player_task(async move {
         if let Ok(list) = api::radio(&id).await {
             *AHEAD
                 .lock()
@@ -85,20 +82,19 @@ pub(super) fn queue_similar(seed: Track) {
     if seed.is_local() {
         return;
     }
-    spawn_forever(async move {
+    super::shared::spawn_player_task(async move {
         let Ok(list) = api::radio(&seed.id).await else {
             return;
         };
         let still_on_seed = current_track().is_some_and(|t| t.id == seed.id);
-        if !still_on_seed || *STATUS.peek() == Status::FindingSimilar {
+        if !still_on_seed || status() == Status::FindingSimilar {
             return;
         }
-        let fresh = fresh_tracks(&QUEUE.peek(), list);
+        let fresh = fresh_tracks(&queue_snapshot(), list);
         if fresh.is_empty() {
             return;
         }
-        // Build the new queue first: the read borrow must end before `commit_queue` writes.
-        let queue = QUEUE.peek().add_last(&fresh);
+        let queue = queue_snapshot().add_last(&fresh);
         commit_queue(queue);
     });
 }
@@ -120,7 +116,7 @@ pub(super) fn on_queue_end() {
     }
     set_status(Status::FindingSimilar);
     let generation = with_core(|c| c.generation);
-    spawn_forever(async move {
+    super::shared::spawn_player_task(async move {
         let found = api::radio(&track.id).await;
         if with_core(|c| c.generation) != generation {
             return;
@@ -132,7 +128,7 @@ pub(super) fn on_queue_end() {
 /// Queue the similar songs that are new and play the first; stay paused when there are none.
 fn apply_similar(found: Result<Vec<Track>, crate::backend::ApiError>) {
     let fresh = match found {
-        Ok(list) => fresh_tracks(&QUEUE.peek(), list),
+        Ok(list) => fresh_tracks(&queue_snapshot(), list),
         Err(e) => {
             toast_error(e.user_message());
             vec![]
@@ -142,7 +138,7 @@ fn apply_similar(found: Result<Vec<Track>, crate::backend::ApiError>) {
         set_status(Status::Paused);
         return;
     }
-    let queue = QUEUE.peek().add_last(&fresh);
+    let queue = queue_snapshot().add_last(&fresh);
     commit_queue(queue);
     advance(false);
 }

@@ -3,8 +3,6 @@
 
 use std::time::{Duration, Instant};
 
-use dioxus::prelude::*;
-
 use crate::backend::listen::{Msg, MAX_QUEUE};
 use crate::model::{Id, Track};
 use crate::player::controller as ctl;
@@ -42,7 +40,7 @@ pub(super) struct Publish {
 impl Publish {
     /// The state to send now, if any: at once after a change, else every [`REPEAT`].
     pub(super) fn tick(&mut self) -> Option<Msg> {
-        let queue = ctl::QUEUE.peek();
+        let queue = ctl::queue_snapshot();
         let uid = queue.current_uid();
         // A file from this computer cannot play elsewhere: guests get nothing to play.
         let q: Vec<Track> = match queue.current() {
@@ -53,9 +51,8 @@ impl Publish {
                 .collect(),
             _ => Vec::new(),
         };
-        drop(queue);
-        let play = ctl::STATUS.peek().is_active();
-        let pos = *ctl::POSITION.peek();
+        let play = ctl::status().is_active();
+        let pos = ctl::position();
         let now = Instant::now();
         let since = self.read_at.map_or(0.0, |t| (now - t).as_secs_f64());
         let expected = self.pos + if self.play { since } else { 0.0 };
@@ -114,8 +111,7 @@ impl Follow {
             ctl::play_now_at(q, target, play);
             return;
         }
-        let upcoming: Vec<Id> = ctl::QUEUE
-            .peek()
+        let upcoming: Vec<Id> = ctl::queue_snapshot()
             .upcoming()
             .iter()
             .map(|e| e.track.id.clone())
@@ -132,8 +128,8 @@ impl Follow {
                 ctl::pause();
             }
         }
-        let following = fresh || (play && ctl::STATUS.peek().is_active());
-        if following && (*ctl::POSITION.peek() - target).abs() > DRIFT_SECS {
+        let following = fresh || (play && ctl::status().is_active());
+        if following && (ctl::position() - target).abs() > DRIFT_SECS {
             ctl::seek_to(target);
         }
     }

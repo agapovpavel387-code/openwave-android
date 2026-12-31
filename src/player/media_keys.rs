@@ -230,91 +230,119 @@ mod imp {
 /// events, while next/previous are routed to OpenWave's Rust controller by `OpenWavePlayer`.
 #[cfg(all(ow_mobile, target_os = "android"))]
 mod imp {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
 
+    use serde_json::json;
     use tokio::sync::mpsc;
 
     use crate::model::Track;
     use crate::player::controller::{self, Status};
+    use crate::player::shared;
 
-    /// What the Android MediaSession asked for; applied on the Dioxus runtime by [`run`].
-    #[derive(Clone, Copy, Debug, PartialEq)]
-    enum Key {
-        Play,
-        Pause,
-        Toggle,
-        Next,
-        Previous,
-        Stop,
-        SeekBy(f64),
-        SeekTo(f64),
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    static RAW_TX: Mutex<Option<mpsc::UnboundedSender<String>>> = Mutex::new(None);
+    static UI_RX: Mutex<Option<mpsc::UnboundedReceiver<String>>> = Mutex::new(None);
+
+    /// Start the raw tokio consumer once (called from `player::shared::boot_android` before
+    /// Dioxus launches). Background keys are applied directly; foreground keys are forwarded to
+    /// the Dioxus consumer so the UI signals update synchronously.
+    pub(crate) fn boot_android() {
+        if STARTED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let (raw_tx, mut raw_rx) = mpsc::unbounded_channel::<String>();
+        let (ui_tx, ui_rx) = mpsc::unbounded_channel::<String>();
+        *RAW_TX
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(raw_tx);
+        *UI_RX
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ui_rx);
+        crate::backend::api::spawn_detached(async move {
+            crate::logging::info("player", "media_key_worker_started");
+            shared::diag("media_key_worker_started");
+            while let Some(name) = raw_rx.recv().await {
+                let foreground = crate::platform::android::app_foreground();
+                let route = if foreground { "ui" } else { "background" };
+                crate::logging::info_data(
+                    "player",
+                    "event_consumed",
+                    json!({ "kind": "media_key", "key": name, "foreground": foreground, "route": route }),
+                );
+                shared::diag(&format!(
+                    "event_consumed kind=media_key key={name} foreground={foreground} route={route}"
+                ));
+                if foreground {
+                    let _ = ui_tx.send(name);
+                } else {
+                    apply_name(&name);
+                }
+            }
+        });
     }
-
-    static KEYS: Mutex<Option<mpsc::UnboundedSender<Key>>> = Mutex::new(None);
 
     /// Called from the JNI thread: only enqueue, never touch controller/signals directly.
     pub(super) fn deliver(name: &str) {
-        let key = match name {
-            "next" => Key::Next,
-            "previous" => Key::Previous,
-            "toggle" => Key::Toggle,
-            "play" => Key::Play,
-            "pause" => Key::Pause,
-            "stop" => Key::Stop,
-            _ => return,
-        };
-        let sender = KEYS
+        if !matches!(
+            name,
+            "next" | "previous" | "toggle" | "play" | "pause" | "stop"
+        ) {
+            return;
+        }
+        let sender = RAW_TX
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         if let Some(tx) = sender {
-            let _ = tx.send(key);
+            let _ = tx.send(name.to_owned());
         } else {
             crate::logging::warn_data(
                 "player",
                 "media_key_dropped_no_runtime",
-                serde_json::json!({ "key": name }),
+                json!({ "key": name }),
             );
+            shared::diag(&format!(
+                "media_key_dropped_no_runtime key={name}"
+            ));
         }
     }
 
     pub async fn run(_hwnd: isize) {
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        *KEYS
+        boot_android();
+        let Some(mut rx) = UI_RX
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tx);
-        while let Some(key) = rx.recv().await {
-            apply(key);
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        else {
+            crate::logging::warn("player", "media_key_ui_rx_missing");
+            return;
+        };
+        while let Some(name) = rx.recv().await {
+            apply_name(&name);
         }
     }
 
-    fn apply(key: Key) {
-        let name = match key {
-            Key::Play => "play",
-            Key::Pause => "pause",
-            Key::Toggle => "toggle",
-            Key::Next => "next",
-            Key::Previous => "previous",
-            Key::Stop => "stop",
-            Key::SeekBy(_) => "seek_by",
-            Key::SeekTo(_) => "seek_to",
-        };
+    fn apply_name(name: &str) {
         crate::logging::info_data(
             "player",
             "media_key_apply",
-            serde_json::json!({
+            json!({
                 "key": name,
                 "foreground": crate::platform::android::app_foreground(),
             }),
         );
-        match key {
-            Key::Play => controller::resume(),
-            Key::Pause | Key::Stop => controller::pause(),
-            Key::Toggle => controller::toggle_pause(),
-            Key::Next => controller::next(),
-            Key::Previous => controller::previous(),
-            Key::SeekBy(d) => controller::seek_by(d),
-            Key::SeekTo(p) => controller::seek_to(p),
+        shared::diag(&format!(
+            "media_key_apply key={name} foreground={}",
+            crate::platform::android::app_foreground()
+        ));
+        match name {
+            "play" => controller::resume(),
+            "pause" | "stop" => controller::pause(),
+            "toggle" => controller::toggle_pause(),
+            "next" => controller::next(),
+            "previous" => controller::previous(),
+            _ => {}
         }
     }
 
@@ -326,6 +354,11 @@ mod imp {
     }
 
     pub fn update_playback(_status: Status, _position_secs: f64) {}
+}
+
+#[cfg(all(ow_mobile, target_os = "android"))]
+pub(crate) fn boot_android() {
+    imp::boot_android();
 }
 
 #[cfg(all(ow_mobile, target_os = "android"))]

@@ -37,7 +37,7 @@ body:
     attributes:
       label: Version and build reference
       description: Settings → About shows the app version and build reference (for Desktop: Settings → About / release asset name)
-      placeholder: "0.2.9-beta.1 · be3371bfec01"
+      placeholder: "0.2.9-beta.2 · be3371bfec01"
     validations:
       required: true
   - type: input
@@ -51,7 +51,7 @@ body:
     id: pc
     attributes:
       label: PC OS and Desktop Companion version (for sync / PC audio issues)
-      placeholder: "Windows 11 23H2, Desktop Companion 0.2.9-beta.1"
+      placeholder: "Windows 11 23H2, Desktop Companion 0.2.9-beta.2"
   - type: dropdown
     id: install
     attributes:

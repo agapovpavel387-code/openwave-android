@@ -622,7 +622,7 @@ class OpenWaveHost(private val appContext: Context) {
         Handler(Looper.getMainLooper()).post {
             try {
                 if (action != "logPcDownload" && action != "downloadService" &&
-                    action != "freeSpace" && action != "appState"
+                    action != "freeSpace" && action != "appState" && action != "diagLog"
                 ) {
                     DiagLog.i("host", "platformCall $action${if (requestId > 0) " request=$requestId" else ""}")
                 }
@@ -725,6 +725,13 @@ class OpenWaveHost(private val appContext: Context) {
                         DiagLog.i("download", line)
                     }
                     "downloadService" -> OpenWaveDownloadService.syncFromEngine(appContext, payload)
+                    "diagLog" -> {
+                        try {
+                            val o = JSONObject(payload)
+                            DiagLog.i(o.optString("tag", "rust"), o.optString("line", ""))
+                        } catch (_: Throwable) {
+                        }
+                    }
                     "appState" -> {
                         val out = JSONObject()
                         out.put("activity_foreground", MainActivity.isForeground)

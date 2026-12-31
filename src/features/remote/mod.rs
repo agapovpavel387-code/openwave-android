@@ -264,8 +264,8 @@ fn snapshot(q: &Queue) -> Value {
     json!({"current":q.current().map(row),
         "queue":q.upcoming().iter().take(QUEUE_LIMIT).map(row).collect::<Vec<_>>(),
         "lyrics":q.current().map(|e|lyrics::state(&e.track)), "devices":true,"fx":sound::state(*effects::FX.peek()),"shuffle":q.shuffle(),"repeat":q.repeat(),
-        "playing":ctl::STATUS.peek().is_active(),"position":*ctl::POSITION.peek(),
-        "duration":ctl::display_duration(),"volume":if *ctl::MUTED.peek(){0.0}else{*ctl::VOLUME.peek()}})
+        "playing":ctl::status().is_active(),"position":ctl::position(),
+        "duration":ctl::display_duration(),"volume":if ctl::muted(){0.0}else{ctl::volume()}})
 }
 
 fn editable(q: &Queue, uid: u64) -> Option<usize> {
@@ -287,13 +287,13 @@ fn execute(command: Command) -> Value {
         Previous => ctl::previous(),
         Volume { value } if (0.0..=1.0).contains(&value) => ctl::set_volume(value),
         Seek { seconds, uid }
-            if ctl::QUEUE.peek().current_uid() == Some(uid)
+            if ctl::queue_snapshot().current_uid() == Some(uid)
                 && (0.0..=ctl::display_duration()).contains(&seconds) =>
         {
             ctl::seek_to(seconds)
         }
         Lyrics { uid, retry } => {
-            let q = ctl::QUEUE.peek();
+            let q = ctl::queue_snapshot();
             return q
                 .current()
                 .filter(|e| e.uid == uid)
@@ -301,15 +301,14 @@ fn execute(command: Command) -> Value {
                 .unwrap_or(Value::Null);
         }
         Art { uid } => {
-            return json!(ctl::QUEUE
-                .peek()
+            return json!(ctl::queue_snapshot()
                 .current()
                 .filter(|e| e.uid == uid)
                 .and_then(|e| e.track.cover.as_ref())
                 .map(|c| c.url.as_str()))
         }
         Select { uid } | Remove { uid } | Up { uid } | Down { uid } => {
-            let index = editable(&ctl::QUEUE.peek(), uid);
+            let index = editable(&ctl::queue_snapshot(), uid);
             if let Some(i) = index {
                 match command {
                     Select { .. } => ctl::play_uid(uid),
@@ -322,7 +321,7 @@ fn execute(command: Command) -> Value {
         }
         _ => {}
     }
-    snapshot(&ctl::QUEUE.peek())
+    snapshot(&ctl::queue_snapshot())
 }
 
 /// Open the remote-control dialog (used by the mobile player's overflow menu).
@@ -408,6 +407,9 @@ mod tests {
 
     #[test]
     fn phone_sees_metadata_only_and_can_edit_upcoming_entries() {
+        let _live_guard = crate::player::shared::tests_support::TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut dom = VirtualDom::new(|| rsx! {});
         dom.rebuild_in_place();
         dom.in_scope(ScopeId::ROOT, || {
@@ -421,7 +423,7 @@ mod tests {
                 }),
                 ..Default::default()
             };
-            *ctl::QUEUE.write() = Queue::new().play_now(&vec![track; 55], 0, 0);
+            crate::player::shared::tests_support::set_queue(Queue::new().play_now(&vec![track; 55], 0, 0));
             let state = execute(Command::State);
             assert_eq!(state["current"]["uid"], 0);
             assert_eq!(state["queue"].as_array().unwrap().len(), QUEUE_LIMIT);
@@ -454,7 +456,7 @@ mod tests {
             assert_eq!(execute(Command::Down { uid: 1 })["queue"][0]["uid"], 2);
             assert_eq!(execute(Command::Remove { uid: 2 })["queue"][0]["uid"], 1);
             execute(Command::Remove { uid: 54 });
-            assert_eq!(ctl::QUEUE.peek().len(), 54);
+            assert_eq!(ctl::queue_snapshot().len(), 54);
         });
     }
 

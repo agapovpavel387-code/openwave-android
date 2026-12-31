@@ -148,6 +148,8 @@ pub fn App() -> Element {
     use_hook(crate::features::downloads::refresh);
     use_hook(crate::features::pc_downloads::boot);
     use_hook(crate::player::wave::boot);
+    #[cfg(target_os = "android")]
+    use_hook(crate::player::shared::boot_android);
 
     // Desktop injects the styles through the window config; mobile has no such hook, so the page
     // carries them. `dangerous_inner_html` keeps the compiled CSS verbatim (it contains `>` etc.).

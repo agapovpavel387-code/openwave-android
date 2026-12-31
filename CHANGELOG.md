@@ -5,9 +5,45 @@ the upstream OpenWave desktop changelog for the shared 0.2.7 baseline. The forma
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.9-beta.2] - 2026-12-31
 
-### Changed (0.2.9-beta.1 — beta.7 hotfixes, planned)
+### Fixed (area 2 — background auto-next and media keys on the lock screen)
+
+- **Root cause confirmed (H1):** the engine-event and media-key consumers were `use_future`
+  tasks on the Dioxus/WebView scheduler, which stops being polled while the Activity is paused
+  (screen off/locked). Kotlin logs and the 45 s transition lock were alive, events accumulated,
+  and they were applied ~0.7 s after `onResume`.
+- Engine events (`ended`, `state_*`, errors, time/volume) and media keys are now consumed by raw
+  tokio workers spawned on the backend runtime in `launch()` **before** Dioxus starts
+  (`src/player/shared.rs`, `engine.rs`, `media_keys.rs`). In the background they apply the same
+  controller logic directly; in the foreground they forward to the existing UI consumers.
+  Loader, radio, Wave refill, sleep timer and session persistence tasks run on the same runtime.
+- Authoritative playback state (queue, status, position/duration, volume, Wave view, sleep timer)
+  lives in a thread-safe `Live` state (`player::shared`); foreground Dioxus `GlobalSignal`s are
+  updated immediately on the Dioxus thread and mirrored by `ui_sync_loop` after background
+  changes (toasts and library revisions are deferred the same way). No signal is touched from a
+  raw tokio thread; `Cargo test` covers off-thread update → signal sync.
+- Diagnostics: `event_deliver` (JNI entry) and `event_consumed` (`route=background|ui`) for
+  state/media-key events plus `advance`, `load_start/resolved/failed`, `ended` and
+  `media_key_apply` are mirrored to Kotlin `DiagLog`/logcat via `platformCall("diagLog")`.
+  `media_key_dropped_no_runtime` previously stayed silent because the sender existed while the
+  Dioxus consumer was frozen; the raw worker now starts at process launch before any JNI event.
+- Live acceptance on Galaxy M22 (Android 13, `0.2.9-beta.2`/20902): with the screen off in
+  `Dozing` and `foreground=false`, track boundary produced
+  `ended → advance auto=true action=play → load_start g=4 → load_resolved 4 ms → command load →
+  transition_lock_release reason=load → ready → is_playing=true` on the next online track;
+  `input keyevent 87/88` (next/previous) applied in the background with
+  `event_deliver/event_consumed kind=media_key route=background` and updated lock-screen metadata;
+  returning to the app showed the new track and playing position. Back matrix on device:
+  fullscreen, Wave sheet, queue drawer and keyboard-dismiss all handled by Back without leaving
+  the app; idle `dumpsys power` has no `openwave:download`/`openwave:transition` locks and no
+  download/playback service in the background.
+- Version pair bumped to **0.2.9-beta.2 / 20902** for Android and Windows Desktop Companion.
+  `cargo test --locked`: **319 passed, 0 failed, 2 ignored**.
+
+## [0.2.9-beta.1] - 2026-12-31
+
+### Changed (beta.7 hotfixes + Wave)
 
 - **Diagnostics (area 1):** bug reports now include independent 128 KiB tails of Rust
   `openwave.log` and Kotlin `android.log` (with `.1..3` rotations; buffered Kotlin writes), so a

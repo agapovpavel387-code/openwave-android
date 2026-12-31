@@ -180,5 +180,9 @@ fn launch() {
 #[cfg(ow_mobile)]
 fn launch() {
     crate::logging::info("app", "mobile_launch");
+    // Start the raw-tokio playback/media-key workers before the WebView/Dioxus scheduler exists:
+    // they must keep consuming events while the Activity is paused (screen off/locked).
+    #[cfg(target_os = "android")]
+    crate::player::shared::boot_android();
     dioxus::launch(app::App);
 }

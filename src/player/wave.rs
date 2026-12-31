@@ -12,14 +12,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::controller::{
-    advance, commit_queue, current_track, is_latest_play, play_now, play_request, set_status,
-    with_core, Status, QUEUE, STATUS,
+    advance, commit_queue, current_track, is_latest_play, play_now, play_request, queue_snapshot,
+    set_status, status, with_core, Status,
 };
+use super::shared;
 use crate::backend::api::{self, SearchKind};
 use crate::i18n::t;
 use crate::model::Track;
@@ -299,6 +299,15 @@ impl Default for WaveView {
 pub static WAVE: GlobalSignal<WaveView> = Signal::global(WaveView::default);
 pub static WAVE_OPEN: GlobalSignal<bool> = Signal::global(|| false);
 
+fn view() -> WaveView {
+    shared::snapshot().wave
+}
+
+fn update_view(f: impl FnOnce(&mut WaveView)) {
+    shared::update(|l| f(&mut l.wave));
+    shared::publish();
+}
+
 static STATE: Mutex<Option<WaveState>> = Mutex::new(None);
 /// Bumped when a wave starts/stops/retunes; stale async results compare it before committing.
 static SESSION: AtomicU64 = AtomicU64::new(0);
@@ -337,10 +346,11 @@ fn mutate_state(f: impl FnOnce(&mut WaveState)) -> WaveState {
 /// Load the persisted preferences into the UI view. Call once from the app root hook.
 pub fn boot() {
     let state = runtime_state();
-    let mut view = WAVE.write();
-    view.mood = state.mood;
-    view.energy = state.energy;
-    view.familiarity = state.familiarity;
+    update_view(|view| {
+        view.mood = state.mood;
+        view.energy = state.energy;
+        view.familiarity = state.familiarity;
+    });
 }
 
 /// Called when playback is started outside Wave (search result, album, etc.), so the old wave
@@ -349,19 +359,21 @@ pub(crate) fn deactivate() {
     SESSION.fetch_add(1, Ordering::SeqCst);
     END_PENDING.store(false, Ordering::SeqCst);
     REFILLING.store(false, Ordering::SeqCst);
-    let mut view = WAVE.write();
-    if view.active || view.busy {
-        view.active = false;
-        view.busy = false;
-    }
+    update_view(|view| {
+        if view.active || view.busy {
+            view.active = false;
+            view.busy = false;
+        }
+    });
 }
 
 fn set_view(mood: WaveMood, energy: u8, familiarity: u8, busy: bool) {
-    let mut view = WAVE.write();
-    view.mood = mood;
-    view.energy = energy;
-    view.familiarity = familiarity;
-    view.busy = busy;
+    update_view(|view| {
+        view.mood = mood;
+        view.energy = energy;
+        view.familiarity = familiarity;
+        view.busy = busy;
+    });
 }
 
 fn lead_artist(track: &Track) -> Option<String> {
@@ -642,21 +654,22 @@ fn salt_for(session: u64, state: &WaveState) -> u64 {
 }
 
 fn set_busy(busy: bool) {
-    WAVE.write().busy = busy;
+    update_view(|view| view.busy = busy);
 }
 
 fn set_active(active: bool, mood: WaveMood, energy: u8, familiarity: u8) {
-    let mut view = WAVE.write();
-    view.active = active;
-    view.busy = false;
-    view.mood = mood;
-    view.energy = energy;
-    view.familiarity = familiarity;
+    update_view(|view| {
+        view.active = active;
+        view.busy = false;
+        view.mood = mood;
+        view.energy = energy;
+        view.familiarity = familiarity;
+    });
 }
 
 /// Start a new wave from the current track/liked history or a mood search. Replaces the queue.
 pub fn start(mood: WaveMood, energy: u8, familiarity: u8) {
-    if WAVE.peek().busy {
+    if view().busy {
         return;
     }
     let state = mutate_state(|s| {
@@ -668,7 +681,7 @@ pub fn start(mood: WaveMood, energy: u8, familiarity: u8) {
     end_pending_clear();
     let ticket = play_request();
     let salt = salt_for(SESSION.fetch_add(1, Ordering::SeqCst) + 1, &state);
-    spawn_forever(async move {
+    shared::spawn_player_task(async move {
         let lib = crate::store::library().get();
         let current = current_track();
         let seeds_tracks = seed_tracks(&lib, current.as_ref());
@@ -709,9 +722,9 @@ pub fn retune(mood: WaveMood, energy: u8, familiarity: u8) {
         s.energy = energy.min(100);
         s.familiarity = familiarity.min(100);
     });
-    let busy = WAVE.peek().busy;
+    let busy = view().busy;
     set_view(state.mood, state.energy, state.familiarity, busy);
-    if !WAVE.peek().active {
+    if !view().active {
         return;
     }
     if busy {
@@ -725,19 +738,18 @@ pub fn retune(mood: WaveMood, energy: u8, familiarity: u8) {
     let session = SESSION.fetch_add(1, Ordering::SeqCst) + 1;
     REFILLING.store(false, Ordering::SeqCst);
     let salt = salt_for(session, &state);
-    spawn_forever(async move {
+    shared::spawn_player_task(async move {
         let lib = crate::store::library().get();
         let seeds_tracks = seed_tracks(&lib, Some(&current));
         let seed_ids: Vec<String> = seeds_tracks.iter().map(|t| t.id.to_string()).collect();
-        let mut exclude: HashSet<String> = QUEUE
-            .peek()
+        let mut exclude: HashSet<String> = queue_snapshot()
             .entries()
             .iter()
             .map(|e| e.track.id.to_string())
             .collect();
         exclude.insert(current.id.to_string());
         let fresh = fetch_wave_batch(seed_ids, state.clone(), lib, exclude, salt).await;
-        if SESSION.load(Ordering::SeqCst) != session || !WAVE.peek().active {
+        if SESSION.load(Ordering::SeqCst) != session || !view().active {
             set_busy(false);
             return;
         }
@@ -748,7 +760,7 @@ pub fn retune(mood: WaveMood, energy: u8, familiarity: u8) {
         }
         super::controller::replace_upcoming(&fresh);
         let ended = with_core(|c| c.ended);
-        let active = STATUS.peek().is_active();
+        let active = status().is_active();
         set_active(true, state.mood, state.energy, state.familiarity);
         *LAST_FAIL.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         // Retune while the old song had already ended (end-refill in flight or just failed):
@@ -793,10 +805,10 @@ fn end_pending_clear() {
 
 /// Called from `loader::prefetch_next` after a track starts: keep the upcoming buffer full.
 pub(super) fn ensure_ahead() {
-    if !WAVE.peek().active || WAVE.peek().busy {
+    if !view().active || view().busy {
         return;
     }
-    if QUEUE.peek().upcoming().len() >= WAVE_MIN_AHEAD {
+    if queue_snapshot().upcoming().len() >= WAVE_MIN_AHEAD {
         return;
     }
     let last_fail = *LAST_FAIL
@@ -812,7 +824,7 @@ pub(super) fn ensure_ahead() {
 
 /// Called when the queue ends while Wave is active. Returns true when Wave owns the transition.
 pub(super) fn on_queue_end() -> bool {
-    if !WAVE.peek().active {
+    if !view().active {
         return false;
     }
     set_status(Status::FindingSimilar);
@@ -831,13 +843,12 @@ fn spawn_refill(auto_advance: bool) {
     let session = SESSION.load(Ordering::SeqCst);
     let state = runtime_state();
     let salt = salt_for(session, &state);
-    spawn_forever(async move {
+    shared::spawn_player_task(async move {
         let lib = crate::store::library().get();
         let current = current_track();
         let seeds_tracks = seed_tracks(&lib, current.as_ref());
         let seed_ids: Vec<String> = seeds_tracks.iter().map(|t| t.id.to_string()).collect();
-        let exclude: HashSet<String> = QUEUE
-            .peek()
+        let exclude: HashSet<String> = queue_snapshot()
             .entries()
             .iter()
             .map(|e| e.track.id.to_string())
@@ -845,7 +856,7 @@ fn spawn_refill(auto_advance: bool) {
         let fresh = fetch_wave_batch(seed_ids, state, lib, exclude, salt).await;
         REFILLING.store(false, Ordering::SeqCst);
         let should_advance = END_PENDING.swap(false, Ordering::SeqCst);
-        if SESSION.load(Ordering::SeqCst) != session || !WAVE.peek().active {
+        if SESSION.load(Ordering::SeqCst) != session || !view().active {
             return;
         }
         if fresh.is_empty() {
@@ -854,13 +865,13 @@ fn spawn_refill(auto_advance: bool) {
             if should_advance {
                 set_status(Status::Paused);
                 with_core(|c| c.ended = true);
-                if *STATUS.peek() != Status::Playing {
+                if status() != Status::Playing {
                     toast_error(t("wave.error"));
                 }
             }
             return;
         }
-        let next = QUEUE.peek().add_last(&fresh);
+        let next = queue_snapshot().add_last(&fresh);
         commit_queue(next);
         *LAST_FAIL.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         if should_advance {

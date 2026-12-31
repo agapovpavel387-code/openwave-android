@@ -460,6 +460,20 @@ fn platform_call(request_id: i64, action: &str, payload: &str) -> bool {
     })
 }
 
+/// Mirror a short diagnostic line into Android's Kotlin `DiagLog` (visible in `adb logcat -s
+/// OpenWave` even on release builds where the Rust log file is not readable without root).
+pub(crate) fn diag_log(tag: &str, line: &str) {
+    if HOST
+        .lock()
+        .map(|guard| guard.is_none())
+        .unwrap_or(true)
+    {
+        return;
+    }
+    let payload = serde_json::json!({ "tag": tag, "line": line }).to_string();
+    call_platform("diagLog", &payload);
+}
+
 /// Fire-and-forget platform action (open URL, write clipboard).
 pub(crate) fn call_platform(action: &str, payload: &str) {
     platform_call(0, action, payload);

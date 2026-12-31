@@ -489,6 +489,10 @@ pub fn overlay_due(speed: f64, last: Option<Instant>, now: Instant) -> bool {
 
 /// Called with every position tick: keeps the overlay's timeline right when the speed is not 1.
 pub fn refresh_overlay(position: f64) {
+    // Desktop media overlay is thread-local state; background Android tasks skip it (no-op there).
+    if !crate::player::shared::on_dioxus() {
+        return;
+    }
     let speed = FX.peek().speed;
     let status = *controller::STATUS.peek();
     let now = Instant::now();

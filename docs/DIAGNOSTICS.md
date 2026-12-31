@@ -1,6 +1,6 @@
 # OpenWave — локальная диагностика: логи, debug-режим и баг-репорты
 
-Версия: **0.2.9-beta.1** (versionCode `20901`), applicationId `app.openwave.player`.
+Версия: **0.2.9-beta.2** (versionCode `20902`), applicationId `app.openwave.player`.
 Документ описывает локальный логгер Desktop/Android, простой debug-режим на телефоне и
 генератор баг-репортов. Ничего не отправляется в сеть автоматически: все данные остаются на
 устройстве, пока пользователь сам не сохранит/не экспортирует отчёт.
@@ -62,10 +62,17 @@ Kotlin пишет в `android.log` строки вида `2026-12-30T21:15:30.45
   `space_preflight` (debug), `batch_relink_start/done`, `batch_add_local_failed`,
   `network_changed`, `service_start_blocked_background`, `app_foreground`, `engine_halt`, `boot`,
   `notification_action`.
-- `player`: `load_start`, `load_resolved`, `load_failed` (`elapsed_ms`, `error`), `state_playing`,
-  `state_paused`, `ended` (включая `sleep_timer`), `advance` (`auto`, `action`), `media_key` и
-  `media_key_apply` (`foreground`), `media_key_dropped_no_runtime` (ключ пришёл, но runtime
-  ещё не подписан на очередь).
+- `player`: `event_worker_started`, `media_key_worker_started` (сырые tokio-задачи на
+  backend-runtime, стартуют до Dioxus), `event_deliver` (`kind`, `foreground`, `generation`;
+  JNI-вход `nativeOnEngineEvent`/`nativeOnMediaKey`), `event_consumed` (`kind`, `foreground`,
+  `route=ui|background`; цикл потребителя), `load_start`, `load_resolved`, `load_failed`
+  (`elapsed_ms`, `error`), `state_playing`, `state_paused`, `ended` (включая `sleep_timer`),
+  `advance` (`auto`, `action`), `media_key_apply` (`foreground`),
+  `event_dropped_no_runtime`/`media_key_dropped_no_runtime` (событие/ключ пришёл до старта
+  raw-worker'а). Критичные строки (`event_deliver/event_consumed` для state/media-key,
+  `load_*`, `advance`, `ended`, `media_key_apply`) зеркалируются в Kotlin `DiagLog`/logcat
+  через `platformCall("diagLog")`, поэтому цепочка фонового перехода видна в
+  `adb logcat -s OpenWave` даже на release-сборке; `time`/`viz` не зеркалируются.
 - `android_bridge`: `network_state`, `app_foreground_callback`, `app_background_callback`,
   `download_service_blocked_callback`, `download_notification_action`, `free_space_parse_failed`.
 - `wipe`: `wipe_done`.
@@ -73,11 +80,13 @@ Kotlin пишет в `android.log` строки вида `2026-12-30T21:15:30.45
   `debug_mode_changed`.
 - Kotlin (`android.log`/logcat): `activity` (`onCreate/onStart/onResume/onPause/onStop/onDestroy/
   onNewIntent`), `network` (callback и смена состояния), `host` (`platformCall` — кроме
-  высокочастотных `downloadService`/`freeSpace`/`appState`/`logPcDownload`,
+  высокочастотных `downloadService`/`freeSpace`/`appState`/`logPcDownload`/`diagLog`,
   `save_file_ok/cancelled/failed`), `download` (сервис, foreground, старт/блокировка C7,
   WifiLock/WakeLock acquire/release с причиной, состояния, действия из уведомления),
   `playback` (команды `load/play/pause/stop/...`, `is_playing`, `playback_state`, `player_error`,
-  `transition_lock_acquire/release`, `visualizer_start/release`, `app_foreground/background`).
+  `transition_lock_acquire/release`, `visualizer_start/release`, `app_foreground/background`),
+  `player` (зеркало критичных Rust-событий: `event_deliver/event_consumed`, `load_*`, `advance`,
+  `ended`, `media_key_apply`).
   Записи `android.log` буферизуются и не вытесняют Rust-лог: в баг-репорте у каждого источника
   своя квота 128 КиБ.
 
@@ -183,18 +192,18 @@ apply_done (ack_ok=true)`. В баг-репорте телефона после 
   package_bytes=31520268) → pair_request → pair_waiting_confirmation → pair_confirmed →
   package_delivered → ack_request` через loopback-туннель.
 
-## Сборка 0.2.9-beta.1
+## Сборка 0.2.9-beta.2
 
 > **Примечание для публичного репозитория.** Хеши коммитов в разделах о сборках относятся к
 > приватной истории разработки (`master`) и не входят в публичный `main`; сборки beta.1–beta.5
 > не публиковались на GitHub. Первый публичный релиз — beta.6; актуальные артефакты — в GitHub
 > Releases. Полная таблица сетевых обращений и приватность — в [PRIVACY.md](PRIVACY.md).
 
-- APK: `OpenWave-Android-0.2.9-beta.1-arm64-v8a-release.apk` (asset релиза; локально — `dist/`)
+- APK: `OpenWave-Android-0.2.9-beta.2-arm64-v8a-release.apk` (asset релиза; локально — `dist/`)
 - Размер: 23 362 068 байт (22.28 МБ), только `arm64-v8a`
 - SHA-256: `a921a2498e325dbde491f1f7f0bb7726f012e5ddf43d9cd7f1b25899225133d3`
 - Build reference: `be3371bfec01` (приватная история разработки; не коммит публичного `main`)
-- Комплект рассылки: `OpenWave-Android-0.2.9-beta.1-first-beta.zip` (asset релиза)
+- Комплект рассылки: `OpenWave-Android-0.2.9-beta.2-first-beta.zip` (asset релиза)
   (22 143 770 байт, SHA-256 `4e33f94fb965360d4e20a9f5454475973e54597e3620f661a3946ab3be7c505f`)
 - Подпись V2: `CN=OpenWave Beta`, SHA-256 `a151114523d94df992e798a972212b89e502aed08fd0a63bb231ae0649bd2b4f`
 - Изменения: автопоиск ПК в Wi-Fi (UDP 41286) и подключение одним нажатием в синхронизации,

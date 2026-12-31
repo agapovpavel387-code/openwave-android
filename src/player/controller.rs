@@ -8,6 +8,7 @@ use std::sync::Mutex;
 
 use dioxus::prelude::*;
 
+use super::shared;
 use super::engine;
 use super::policy;
 use super::queue::{fresh_seed, Action, Queue};
@@ -92,15 +93,61 @@ pub(super) fn with_core<R>(f: impl FnOnce(&mut Core) -> R) -> R {
     f(core)
 }
 
+// ---- shared state access -----------------------------------------------------------------
+
+pub(crate) fn queue_snapshot() -> Queue {
+    shared::snapshot().queue
+}
+
+pub(crate) fn status() -> Status {
+    shared::snapshot().status
+}
+
+pub(crate) fn position() -> f64 {
+    shared::snapshot().position
+}
+
+pub(crate) fn duration() -> f64 {
+    shared::snapshot().duration
+}
+
+pub(crate) fn volume() -> f64 {
+    shared::snapshot().volume
+}
+
+pub(crate) fn muted() -> bool {
+    shared::snapshot().muted
+}
+
+pub(crate) fn set_position(pos: f64) {
+    shared::update(|l| l.position = pos);
+    shared::publish();
+}
+
+pub(crate) fn set_duration(dur: f64) {
+    shared::update(|l| l.duration = dur);
+    shared::publish();
+}
+
+pub(crate) fn set_volume_state(volume: f64) {
+    shared::update(|l| l.volume = volume);
+    shared::publish();
+}
+
+pub(crate) fn set_muted_state(muted: bool) {
+    shared::update(|l| l.muted = muted);
+    shared::publish();
+}
+
 // ---- reading state -----------------------------------------------------------------------
 
 pub fn current_track() -> Option<Track> {
-    QUEUE.peek().current().map(|e| e.track.clone())
+    shared::snapshot().queue.current().map(|e| e.track.clone())
 }
 
 /// Duration to show: the engine's, else the catalog's.
 pub fn display_duration() -> f64 {
-    let d = *DURATION.peek();
+    let d = duration();
     if d > 0.0 {
         d
     } else {
@@ -114,29 +161,17 @@ pub(super) fn set_status(status: Status) {
     if status == Status::Playing {
         with_core(|c| c.ended = false);
     }
-    if *STATUS.peek() != status {
-        *STATUS.write() = status;
-    }
-    sync_now_playing();
-    media_keys::update_playback(status, *POSITION.peek());
-}
-
-fn sync_now_playing() {
-    let next = NowPlaying {
-        track_id: QUEUE.peek().current().map(|e| e.track.id.clone()),
-        playing: STATUS.peek().is_active(),
-    };
-    if *NOW_PLAYING.peek() != next {
-        *NOW_PLAYING.write() = next;
-    }
+    shared::update(|l| l.status = status);
+    shared::publish();
+    media_keys::update_playback(status, shared::snapshot().position);
 }
 
 /// Store a new queue value, keep dependants in sync and schedule saving it.
 pub(super) fn commit_queue(next: Queue) {
     let changed_track = next.current().map(|e| e.track.id.clone())
-        != QUEUE.peek().current().map(|e| e.track.id.clone());
-    *QUEUE.write() = next;
-    sync_now_playing();
+        != current_track().map(|t| t.id);
+    shared::update(|l| l.queue = next);
+    shared::publish();
     if changed_track {
         media_keys::update_track(current_track().as_ref());
     }
@@ -149,7 +184,7 @@ pub(super) fn commit_queue(next: Queue) {
 pub fn play_now(tracks: &[Track], start: usize) {
     super::wave::deactivate();
     with_core(|c| c.play_request += 1);
-    let next = QUEUE.peek().play_now(tracks, start, fresh_seed());
+    let next = queue_snapshot().play_now(tracks, start, fresh_seed());
     let empty = next.is_empty();
     commit_queue(next);
     if empty {
@@ -163,7 +198,7 @@ pub fn play_now(tracks: &[Track], start: usize) {
 pub fn play_now_at(tracks: &[Track], secs: f64, autoplay: bool) {
     super::wave::deactivate();
     with_core(|c| c.play_request += 1);
-    let next = QUEUE.peek().play_now(tracks, 0, fresh_seed());
+    let next = queue_snapshot().play_now(tracks, 0, fresh_seed());
     let empty = next.is_empty();
     commit_queue(next);
     if empty {
@@ -175,7 +210,7 @@ pub fn play_now_at(tracks: &[Track], secs: f64, autoplay: bool) {
 
 /// Keep the playing song and replace everything after it.
 pub fn replace_upcoming(tracks: &[Track]) {
-    let next = QUEUE.peek().clear_upcoming().add_last(tracks);
+    let next = queue_snapshot().clear_upcoming().add_last(tracks);
     commit_queue(next);
     prefetch_next();
 }
@@ -214,10 +249,10 @@ fn add_tracks(tracks: &[Track], next: bool) {
     if tracks.is_empty() || crate::features::listen::suggest(tracks) {
         return;
     }
-    let was_empty = QUEUE.peek().is_empty();
+    let was_empty = queue_snapshot().is_empty();
     // After the queue ended, Play would restart the finished song: move on to the added one.
-    let ended = with_core(|c| c.ended) && !STATUS.peek().is_active();
-    let base = QUEUE.peek().clone();
+    let ended = with_core(|c| c.ended) && !status().is_active();
+    let base = queue_snapshot();
     let updated = if next {
         base.add_next(tracks)
     } else {
@@ -225,7 +260,7 @@ fn add_tracks(tracks: &[Track], next: bool) {
     };
     commit_queue(updated);
     if was_empty {
-        let step = QUEUE.peek().next(false);
+        let step = queue_snapshot().next(false);
         commit_queue(step.queue);
         start_current(0.0, true);
     } else if ended {
@@ -241,18 +276,18 @@ pub fn toggle_pause() {
         return;
     }
     let (loaded, resume) = with_core(|c| (c.loaded, c.resume_secs));
-    let status = *STATUS.peek();
-    let position = *POSITION.peek();
-    match status {
+    let status_now = status();
+    let pos = position();
+    match status_now {
         Status::Playing | Status::Buffering => pause(),
         Status::Paused if loaded => engine::play(),
-        Status::Paused | Status::Idle => start_current(resume.max(position), true),
+        Status::Paused | Status::Idle => start_current(resume.max(pos), true),
         Status::Loading | Status::FindingSimilar => {}
     }
 }
 
 pub fn pause() {
-    if STATUS.peek().is_active() {
+    if status().is_active() {
         engine::pause();
         set_status(Status::Paused);
         session::persist_now();
@@ -261,7 +296,7 @@ pub fn pause() {
 
 /// Resume without toggling (media key "Play").
 pub fn resume() {
-    if !STATUS.peek().is_active() {
+    if !status().is_active() {
         toggle_pause();
     }
 }
@@ -270,7 +305,7 @@ pub fn resume() {
 
 /// Next song (the user pressed Next, or the song ended by itself when `auto`).
 pub fn advance(auto: bool) {
-    let step = QUEUE.peek().next(auto);
+    let step = queue_snapshot().next(auto);
     commit_queue(step.queue);
     match step.action {
         Action::Play => {
@@ -279,6 +314,7 @@ pub fn advance(auto: bool) {
                 "advance",
                 serde_json::json!({ "auto": auto, "action": "play" }),
             );
+            super::shared::diag(&format!("advance auto={auto} action=play"));
             start_current(0.0, true);
         }
         Action::Restart => {
@@ -287,6 +323,7 @@ pub fn advance(auto: bool) {
                 "advance",
                 serde_json::json!({ "auto": auto, "action": "restart" }),
             );
+            super::shared::diag(&format!("advance auto={auto} action=restart"));
             restart();
         }
         Action::Stop => {
@@ -295,22 +332,23 @@ pub fn advance(auto: bool) {
                 "advance",
                 serde_json::json!({ "auto": auto, "action": "stop" }),
             );
+            super::shared::diag(&format!("advance auto={auto} action=stop"));
             on_queue_end();
         }
     }
 }
 
 pub fn next() {
-    session::record_skip_if_early(*POSITION.peek());
+    session::record_skip_if_early(position());
     advance(false);
 }
 
 pub fn previous() {
-    if policy::previous_restarts(*POSITION.peek()) {
+    if policy::previous_restarts(position()) {
         restart();
         return;
     }
-    let step = QUEUE.peek().previous();
+    let step = queue_snapshot().previous();
     commit_queue(step.queue);
     match step.action {
         Action::Play => start_current(0.0, true),
@@ -331,7 +369,7 @@ fn restart() {
 
 /// Jump to a queue entry (click in the queue list).
 pub fn play_uid(uid: u64) {
-    let step = QUEUE.peek().play_uid(uid);
+    let step = queue_snapshot().play_uid(uid);
     commit_queue(step.queue);
     match step.action {
         Action::Play => start_current(0.0, true),
@@ -344,7 +382,7 @@ pub fn play_uid(uid: u64) {
 
 pub fn seek_to(seconds: f64) {
     let target = engine::seek_target(seconds, 0.0, display_duration());
-    *POSITION.write() = target;
+    set_position(target);
     if with_core(|c| c.loaded) {
         engine::seek(target);
     } else {
@@ -353,14 +391,14 @@ pub fn seek_to(seconds: f64) {
 }
 
 pub fn seek_by(delta: f64) {
-    let target = engine::seek_target(*POSITION.peek(), delta, display_duration());
+    let target = engine::seek_target(position(), delta, display_duration());
     seek_to(target);
 }
 
 pub fn set_volume(volume: f64) {
     let v = engine::clamp_volume(volume);
-    *VOLUME.write() = v;
-    if v > 0.0 && *MUTED.peek() {
+    set_volume_state(v);
+    if v > 0.0 && muted() {
         set_muted(false);
     }
     engine::set_volume(v);
@@ -368,18 +406,18 @@ pub fn set_volume(volume: f64) {
 
 pub fn volume_by(delta: f64) {
     // Read into a local first: a `peek()` guard alive during the call would block the write.
-    let current = *VOLUME.peek();
+    let current = volume();
     set_volume(current + delta);
 }
 
 pub fn set_muted(muted: bool) {
-    *MUTED.write() = muted;
+    set_muted_state(muted);
     engine::set_muted(muted);
 }
 
 pub fn toggle_mute() {
-    let muted = *MUTED.peek();
-    set_muted(!muted);
+    let muted_now = muted();
+    set_muted(!muted_now);
 }
 
 #[cfg(test)]

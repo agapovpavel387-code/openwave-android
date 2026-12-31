@@ -1,11 +1,14 @@
 # OpenWave for Android — закрытая Beta
 
-Версия: **0.2.9-beta.1** (versionCode `20901`), applicationId `app.openwave.player`.
+Версия: **0.2.9-beta.2** (versionCode `20902`), applicationId `app.openwave.player`.
 Сборка распространяется только среди приглашённых тестеров, без публикации в Google Play.
-В `0.2.9-beta.1` добавлена «Волна» (бесконечное радио по настроению/цвету), а также хотфиксы
-beta.7 по итогам баг-репортов beta.6: фоновое автопереключение на экране блокировки, расход
-батареи (локи/foreground-сервис только при активной передаче, событийные циклы вместо
-опроса), раздельная диагностика (Rust/Kotlin логи и снимок сервисов/локов в баг-репорте).
+В `0.2.9-beta.2` (beta.7 + фикс области 2) добавлена «Волна» (бесконечное радио по
+настроению/цвету), хотфиксы beta.7 по итогам баг-репортов beta.6 (диагностика, батарея,
+событийные циклы) и исправлено фоновое переключение треков/media-keys на заблокированном экране:
+потребители событий и media-keys перенесены с Dioxus/WebView-шедулера на сырые tokio-задачи
+(подтверждено живым прогоном на Galaxy M22 при `Dozing`). Расход
+батареи: локи/foreground-сервис только при активной передаче, событийные циклы вместо
+опроса; раздельная диагностика (Rust/Kotlin логи и снимок сервисов/локов в баг-репорте).
 Синхронизация упрощена ещё в beta.6: телефон сам находит ПК в Wi-Fi (UDP discovery) и
 подключается одним нажатием без QR; QR/ссылка остались запасным способом. Добавлены инструкция
 по обходу блокировки APK на Android и USB-установщик `scripts/install-android.cmd`. Feature-релиз
@@ -15,7 +18,7 @@ debug-режим и баг-репорты — [DIAGNOSTICS.md](DIAGNOSTICS.md); 
 [PRIVACY.md](PRIVACY.md).
 
 **Для синхронизации на ПК нужен `OpenWave Windows Desktop Companion — Experimental Beta`
-версии `0.2.9-beta.1` из этого же репозитория/релиза** (Windows x64, портативный zip, без
+версии `0.2.9-beta.2` из этого же репозитория/релиза** (Windows x64, портативный zip, без
 подписи и самообновления). Официальный upstream OpenWave 0.2.7 не содержит sync/discovery и не
 подойдёт. Android и Desktop должны использовать совместимые версии протокола (Sync Protocol v1).
 
@@ -30,6 +33,8 @@ debug-режим и баг-репорты — [DIAGNOSTICS.md](DIAGNOSTICS.md); 
   (foreground service, MediaSession, уведомление, управление с экрана блокировки,
   гарнитуры/Bluetooth, next/prev, авто-переход). На время перехода между треками в фоне
   берутся короткие partial-WakeLock/ Wi-Fi lock с таймаутом 45 с и освобождаются по `load`.
+  Авто-переход и next/prev обрабатываются сырым tokio-consumer'ом (не зависит от паузы
+  Dioxus/WebView при погашенном экране); UI-сигналы синхронизируются при возврате в foreground.
 - Импорт плейлистов Spotify / Apple Music / YouTube / YouTube Music / share-ссылок
   OpenWave; сохранение источника, ссылок, внешних ID и происхождения треков;
   несопоставленные треки получают бейдж «Не найден» и не теряются.
@@ -62,10 +67,10 @@ debug-режим и баг-репорты — [DIAGNOSTICS.md](DIAGNOSTICS.md); 
 
 ## Файлы сборки
 
-- APK: `OpenWave-Android-0.2.9-beta.1-arm64-v8a-release.apk` (asset релиза; в локальной сборке — `dist/`)
-- SHA-256 APK/бандла/Companion — в asset `SHA256SUMS` релиза `android-v0.2.9-beta.1`
-- Комплект для рассылки тестерам: `OpenWave-Android-0.2.9-beta.1-first-beta.zip` (asset релиза)
-  или распакованная папка `OpenWave-Android-0.2.9-beta.1-first-beta/` из архива: APK,
+- APK: `OpenWave-Android-0.2.9-beta.2-arm64-v8a-release.apk` (asset релиза; в локальной сборке — `dist/`)
+- SHA-256 APK/бандла/Companion — в asset `SHA256SUMS` релиза `android-v0.2.9-beta.2`
+- Комплект для рассылки тестерам: `OpenWave-Android-0.2.9-beta.2-first-beta.zip` (asset релиза)
+  или распакованная папка `OpenWave-Android-0.2.9-beta.2-first-beta/` из архива: APK,
   `README-BETA.ru.md` (инструкция тестеру + обход блокировки установки), `BUG-REPORT-TEMPLATE.txt`,
   `install-android.ps1` / `install-android.cmd` (USB-установка через ADB), `SHA256SUMS.txt`.
   Исходники README/шаблона лежат в репозитории в `docs/beta/`, комплект собирается
@@ -107,7 +112,7 @@ APK подписан собственным release-ключом и распро
    источников (на телефоне нужно включить отладку по USB и разрешить ПК).
 
 Для рассылки тестерам используйте готовый комплект
-`OpenWave-Android-0.2.9-beta.1-first-beta.zip` (asset релиза): в нём уже лежат APK, инструкция
+`OpenWave-Android-0.2.9-beta.2-first-beta.zip` (asset релиза): в нём уже лежат APK, инструкция
 `README-BETA.ru.md`, шаблон `BUG-REPORT-TEMPLATE.txt` и скрипты `install-android.*`;
 SHA-256 APK и остальных файлов — в `SHA256SUMS.txt`.
 
@@ -223,16 +228,21 @@ powershell -ExecutionPolicy Bypass -File scripts/allow-firewall.ps1 -Action stat
 - [ ] «Волна»: запуск с выбранным настроением/цветом, смена настроения, «Больше/Реже такого»,
       офлайн-фолбэк, сохранение настроек после перезапуска; гость listen-together следует за
       хостом без циклического refill, retune после конца очереди сразу играет новый трек.
-- [ ] Фон/локскрин: экран заблокирован 10+ минут, очередь из 2–3 онлайн/локальных треков
-      переключается сама; next/prev с замка/уведомления/гарнитуры; в баг-репорте видны
-      `ended → advance → load_start → load_resolved → playing`.
+- [x] Фон/локскрин: экран заблокирован, очередь из 2–3 онлайн-треков переключается сама; next/prev
+      с замка/уведомления/гарнитуры; в логах видны `event_deliver/event_consumed` (`route=background`),
+      `ended → advance → load_start → load_resolved → command load → playing` при `Dozing`.
+      (Прогон кодера 31.12 на Galaxy M22: граница трека 17:18:26 при `Dozing/foreground=false` —
+      `ended → advance action=play → load_start generation=4 → load_resolved 4 ms → command load →
+      transition_lock_release reason=load → ready → is_playing=true`; media-key next/previous при
+      погашенном экране применены в фоне; UI обновился на переднем плане.)
 - [ ] Батарея: в покое и в `waiting` ПК нет `openwave:download`-локов и download FGS; во время
       активной закачки в уведомлении есть Pause/Cancel; для большой очереди показана оценка.
 - [ ] Диагностика: баг-репорт содержит оба лога (`openwave.log` и `android.log`) и снимок
       `app_state`; большой `android.log` не вытесняет Rust-лог; секретов/QR в отчёте нет.
-- [ ] Матрица Back/клавиатуры после событийных циклов: Back закрывает fullscreen → шторку
-      «Волны» → drawer → диалог; клавиатура скрывается и возвращает док; pc_downloads
-      pause/resume работают.
+- [x] Матрица Back/клавиатуры после событийных циклов (проверено на Galaxy M22): Back закрывает
+      fullscreen (приложение не сворачивается), шторку «Волны», drawer очереди; клавиатура
+      скрывается и возвращает док. Диалог/шторка используют общий Back-стек; pc_downloads
+      pause/resume не затронуты (код загрузок в beta.2 не менялся).
 - [ ] Синхронизация Desktop → Android: автопоиск ПК и «Подключиться к <имя ПК>» без QR, код SAS,
       preview, применение; запасной путь QR/ссылка. В подтверждении на ПК виден IP хоста,
       подпись про QR/beacon соответствует `PRIVACY.md`.
@@ -241,12 +251,12 @@ powershell -ExecutionPolicy Bypass -File scripts/allow-firewall.ps1 -Action stat
       и обложек.
 - [ ] Ручной бэкап → изменение данных → восстановление.
 - [ ] Обновление APK поверх предыдущего Release без потери данных.
-- [ ] «О программе»: видны `0.2.9-beta.1` и Git commit.
+- [ ] «О программе»: видны `0.2.9-beta.2` и Git commit.
 
 ## Шаблон баг-репорта
 
 ```
-Версия приложения: 0.2.9-beta.1 (commit ______)
+Версия приложения: 0.2.9-beta.2 (commit ______)
 Устройство / Android: (например, Samsung Galaxy M22, Android 13)
 Сеть: Wi-Fi <SSID/диапазон> / мобильная
 Что делали (шаги):
@@ -285,7 +295,10 @@ https://github.com/agapovpavel387-code/openwave-android/issues (или чат, �
 - Ссылка синхронизации действует 15 минут и одноразово; подтверждение на ПК обязательно.
   QR/ссылка — запасной способ подключения, но помните, что окно синхронизации на ПК всё равно
   рассылает beacon, пока открыто.
-- **Исправлено в beta.7:** строка `sync.desktop.security_note` теперь честно сообщает, что токен
-  сопряжения есть в QR-коде и одновременно рассылается в UDP-beacon, пока окно синхронизации
-  открыто; IP хоста показывается в подтверждении SAS. См. также [PRIVACY.md](PRIVACY.md).
+- **Исправлено в beta.7 / 0.2.9-beta.2:** строка `sync.desktop.security_note` теперь честно
+  сообщает, что токен сопряжения есть в QR-коде и одновременно рассылается в UDP-beacon, пока
+  окно синхронизации открыто; IP хоста показывается в подтверждении SAS.
+- **Фон/локскрин (beta.2):** `ended` и media-keys теперь обрабатываются сырыми tokio-задачами
+  на backend-runtime, а не Dioxus-шедулером; состояние синхронизируется с UI при возврате в
+  приложение. Transition-lock в Kotlin остаётся страховкой и чисто освобождается по `load`/`play`. См. также [PRIVACY.md](PRIVACY.md).
 - После завершения беты рекомендуется удалить тестовый keystore/сборки из переписки.

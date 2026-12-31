@@ -55,8 +55,10 @@ therefore does not claim audio DSP mood detection. Candidates come from:
   saved queue paused but starts Wave inactive on purpose (no automatic network refill after
   restart); the selected mood/energy/familiarity and feedback remain loaded when you start Wave
   again.
-- A background/lock-screen transition still depends on the playback engine's reliability; see the
-  beta bug reports/roadmap.
+- Background/lock-screen auto-transition and media keys are handled by raw tokio workers on the
+  backend runtime, independent of the Dioxus/WebView scheduler (verified while the screen is off
+  in `Dozing` in 0.2.9-beta.2); Wave refill tasks use the same runtime, and UI signals catch up
+  when returning to the app.
 
 ## Tests
 

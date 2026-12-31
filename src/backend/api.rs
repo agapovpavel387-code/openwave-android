@@ -94,6 +94,14 @@ fn backend_ref() -> ApiResult<&'static Backend> {
         .ok_or_else(|| ApiError::Internal("backend::init() must run first".into()))
 }
 
+/// Spawn a detached task on the backend tokio runtime. It is independent of the Dioxus/WebView
+/// scheduler, so it keeps running while the Android Activity is paused (screen off/locked).
+pub(crate) fn spawn_detached(fut: impl Future<Output = ()> + Send + 'static) {
+    if let Ok(b) = backend_ref() {
+        drop(b.rt.spawn(fut));
+    }
+}
+
 /// Run a future on the backend runtime and await its result from any executor.
 async fn run<T: Send + 'static>(fut: impl Future<Output = T> + Send + 'static) -> ApiResult<T> {
     backend_ref()?.rt.spawn(fut).await.map_err(internal)

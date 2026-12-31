@@ -164,23 +164,20 @@ mod webview {
 
 #[cfg(target_os = "android")]
 mod android {
-    use std::sync::Mutex;
-
     use serde_json::{json, Value};
-    use tokio::sync::mpsc;
 
     use super::{clamp_volume, parse_event, AudioEvent};
 
-    static EVENT_TX: Mutex<Option<mpsc::UnboundedSender<AudioEvent>>> = Mutex::new(None);
-
-    /// Start forwarding native playback events from Kotlin to `handler`.
+    /// Foreground consumer: the raw tokio worker (started in `player::shared::boot_android`)
+    /// consumes JNI events in the background and forwards them here only while the Activity is
+    /// in the foreground. `use_future` therefore only drives UI signal updates, never playback.
     pub async fn run_events(mut handler: impl FnMut(AudioEvent)) {
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        *EVENT_TX
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tx);
         // Restore saved effects (EQ, bass, reverb, speed/pitch) on the native player at startup.
         crate::player::effects::push_current();
+        let Some(mut rx) = crate::player::shared::take_engine_ui_rx() else {
+            crate::logging::warn("player", "engine_ui_rx_missing");
+            return;
+        };
         while let Some(event) = rx.recv().await {
             handler(event);
         }
@@ -195,13 +192,7 @@ mod android {
         let Some(event) = parse_event(value) else {
             return;
         };
-        if let Some(tx) = EVENT_TX
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-        {
-            let _ = tx.send(event);
-        }
+        crate::player::shared::deliver_event(event);
     }
 
     /// Send one command object to `OpenWaveHost.dispatchCommand(context, json)` in Kotlin.
@@ -276,8 +267,8 @@ mod android {
 
     /// JNI: Kotlin `OpenWaveBridge.nativeOnMediaKey(key: String)` — called for the
     /// notification/lock-screen/Bluetooth next/previous commands intercepted by the
-    /// `ForwardingPlayer`. Only enqueues the key: `player::media_keys::run` applies it on the
-    /// Dioxus runtime, exactly like the desktop OS media-key channel.
+    /// `ForwardingPlayer`. The raw tokio worker applies it directly in the background or
+    /// forwards it to the Dioxus UI consumer while the Activity is in the foreground.
     #[no_mangle]
     pub extern "system" fn Java_dev_dioxus_main_OpenWaveBridge_nativeOnMediaKey(
         mut env: jni::JNIEnv,
@@ -288,14 +279,19 @@ mod android {
             return;
         };
         let key: String = text.into();
+        let foreground = crate::platform::android::app_foreground();
         crate::logging::info_data(
             "player",
-            "media_key",
+            "event_deliver",
             serde_json::json!({
+                "kind": "media_key",
                 "key": key,
-                "foreground": crate::platform::android::app_foreground(),
+                "foreground": foreground,
             }),
         );
+        crate::player::shared::diag(&format!(
+            "event_deliver kind=media_key key={key} foreground={foreground}"
+        ));
         crate::player::media_keys::deliver_android_key(&key);
     }
 }

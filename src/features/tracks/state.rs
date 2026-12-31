@@ -22,11 +22,18 @@ pub fn library() -> Arc<Library> {
 }
 
 /// Apply a pure library change, persist it, tell subscribers, and report a failed write.
+/// Safe from raw tokio tasks too: off the Dioxus thread the revision bump is deferred to the
+/// UI sync task (the store itself is thread-safe).
 pub fn update_library(f: impl FnOnce(&Library) -> Library) {
     if store::library().update(f).is_err() {
         toast_error(t("error.store.write"));
     }
-    *LIBRARY_REV.write() += 1;
+    if crate::player::shared::on_dioxus() {
+        *LIBRARY_REV.write() += 1;
+    } else {
+        crate::player::shared::mark_library_dirty();
+        crate::player::shared::notify_ui();
+    }
 }
 
 pub fn toggle_like(track: &Track) {

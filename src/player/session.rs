@@ -3,10 +3,9 @@
 
 use std::time::Duration;
 
-use dioxus::core::spawn_forever;
-use dioxus::prelude::*;
-
-use super::controller::{self, with_core, DURATION, POSITION, QUEUE};
+use super::controller::{
+    self, queue_snapshot, set_duration, set_position, with_core,
+};
 use super::policy;
 use super::queue::{fresh_seed, Queue};
 use crate::features::tracks::state::update_library;
@@ -18,7 +17,7 @@ pub fn schedule_persist() {
         c.persist_token += 1;
         c.persist_token
     });
-    spawn_forever(async move {
+    super::shared::spawn_player_task(async move {
         tokio::time::sleep(Duration::from_millis(policy::PERSIST_DEBOUNCE_MS)).await;
         if with_core(|c| c.persist_token) == token {
             persist_now();
@@ -32,12 +31,11 @@ pub fn persist_now() {
         c.persist_token += 1;
         c.last_persist_ms = library::now_ms();
     });
-    let queue = QUEUE.peek();
+    let queue = queue_snapshot();
     let snapshot = (!queue.is_empty()).then(|| {
         let duration_ms = queue.current().map_or(0, |e| e.track.duration_ms);
-        queue.snapshot(policy::snapshot_position_ms(*POSITION.peek(), duration_ms))
+        queue.snapshot(policy::snapshot_position_ms(controller::position(), duration_ms))
     });
-    drop(queue);
     update_library(|lib| lib.set_last_queue(snapshot));
 }
 
@@ -82,7 +80,7 @@ pub fn record_play_once() {
 
 /// Restore the last queue (paused, nothing loaded yet) when "resume queue" is on.
 pub fn restore() {
-    if !QUEUE.peek().is_empty() || !store::settings().get().resume_queue {
+    if !queue_snapshot().is_empty() || !store::settings().get().resume_queue {
         return;
     }
     let lib = store::library().get();
@@ -99,6 +97,6 @@ pub fn restore() {
         .map_or(0.0, |e| e.track.duration_ms as f64 / 1000.0);
     controller::commit_queue(queue);
     with_core(|c| c.resume_secs = secs);
-    *POSITION.write() = secs;
-    *DURATION.write() = duration;
+    set_position(secs);
+    set_duration(duration);
 }

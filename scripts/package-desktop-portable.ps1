@@ -82,14 +82,14 @@ Run
 
 Compatibility and privacy
 -------------------------
-- Use OpenWave Android 0.2.9-beta.1 (or another build explicitly using Sync Protocol v1) with
+- Use OpenWave Android 0.2.9-beta.2 (or another build explicitly using Sync Protocol v1) with
   this companion. The Android APK is distributed separately in the same GitHub pre-release.
 - While the Desktop sync window is open, a plaintext UDP beacon (port 41286) is broadcast on the
   local subnet with the PC name and a one-time link containing the sync token. Any device in the
   same L2 network segment can see it and spoof it. Confirm only the 6-digit SAS code shown on
   the real PC screen, and do not open the sync window on shared/guest networks.
-- This beta.7 build fixes the stale footer: the pairing token is in the QR code AND in the
-  plaintext UDP discovery beacon; the Desktop confirmation dialog now also shows the host IP.
+- This build fixes the stale footer: the pairing token is in the QR code AND in the
+  plaintext UDP discovery beacon; the Desktop confirmation dialog also shows the host IP.
   Check the 6-digit SAS code against the real PC screen (see PRIVACY.md and BETA.md).
 - No account, telemetry or developer server. Collection data stays on your PC; sync/PC-audio
   traffic stays on your LAN and is encrypted (AES-256-GCM).
