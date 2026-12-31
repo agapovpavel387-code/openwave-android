@@ -239,21 +239,40 @@ powershell -ExecutionPolicy Bypass -File scripts/allow-firewall.ps1 -Action stat
 - [x] Фон/локскрин: экран заблокирован, очередь из 2–3 онлайн-треков переключается сама; next/prev
       с замка/уведомления/гарнитуры; в логах видны `event_deliver/event_consumed` (`route=background`),
       `ended → advance → load_start → load_resolved → command load → playing` при `Dozing`.
-      (Прогон кодера 31.12 на Galaxy M22: граница трека 17:18:26 при `Dozing/foreground=false` —
-      `ended → advance action=play → load_start generation=4 → load_resolved 4 ms → command load →
-      transition_lock_release reason=load → ready → is_playing=true`; media-key next/previous при
-      погашенном экране применены в фоне; UI обновился на переднем плане.)
+      (Прогон кодера 31.12 на Galaxy M22, **0.2.9-beta.3/20903**: поиск «daft punk» → первый трек
+      3:47, экран выключен 21:48:48, `mWakefulness=Dozing`; две границы подряд в фоне
+      (`foreground=false`): 21:52:32 gen1→gen2 и 21:56:36 gen2→gen3 —
+      `ended → event_deliver/event_consumed route=background → advance auto=true action=play →
+      load_start → load_resolved → command load → transition_lock_release reason=load → ready →
+      is_playing=true`; к 21:59:42 `dumpsys media_session` — `PLAYING`, «Feel Good Inc.», позиция
+      182 с; отсутствует `event_dropped_ui_dead`. `keyevent 88` (previous) в фоне 21:59:54 загрузил
+      предыдущий трек gen4 по тому же пути. UI после возврата в foreground синхронизировался.)
 - [ ] Батарея: в покое и в `waiting` ПК нет `openwave:download`-локов и download FGS; во время
       активной закачки в уведомлении есть Pause/Cancel; для большой очереди показана оценка.
-- [ ] Диагностика: баг-репорт содержит оба лога (`openwave.log` и `android.log`) и снимок
+      (Проверено в beta.3: после `force-stop` экран `Dozing` 8+ с — в `dumpsys power` нет активных
+      openwave-локов, `dumpsys activity services` не показывает playback/download-сервис, в
+      `dumpsys alarm` нет записей приложения. Полные `batterystats`-сценарии до/после и `waiting`
+      ПК 20–30 мин в этом прогоне не выполнялись.)
+- [x] Диагностика: баг-репорт содержит оба лога (`openwave.log` и `android.log`) и снимок
       `app_state`; большой `android.log` не вытесняет Rust-лог; секретов/QR в отчёте нет.
+      (Живая проверка beta.3 через временную signed-debuggable сборку: `android.log` раздут до
+      1 470 018 байт с маркером `ANDROID_BLOAT_END`, ротация в `android.log.1`; отчёт 267 051 байт
+      содержит `--- openwave.log ---`, `--- android.log ---`, `ANDROID_BLOAT_END`,
+      `event_worker_started`/`media_key_apply`/`load_start` из Rust-хвоста, `app_state`
+      (`activity_foreground=true`, download/playback service=false), текст жалобы; проверки
+      `openwave-sync://`, `token=`, `Bearer`, `SECRET` — 0 вхождений. После теста восстановлен
+      официальный non-debuggable APK `a8630f12…390451`.)
 - [x] Матрица Back/клавиатуры после событийных циклов (проверено на Galaxy M22): Back закрывает
       fullscreen (приложение не сворачивается), шторку «Волны», drawer очереди; клавиатура
       скрывается и возвращает док. Диалог/шторка используют общий Back-стек; pc_downloads
-      pause/resume не затронуты (код загрузок в beta.2 не менялся).
+      pause/resume не затронуты. На beta.3 дополнительно перепроверены fullscreen→Back
+      (`topResumedActivity` остался OpenWave) и клавиатура (`mInputShown=true` → Back →
+      `mInputShown=false`, приложение на переднем плане).
 - [ ] Синхронизация Desktop → Android: автопоиск ПК и «Подключиться к <имя ПК>» без QR, код SAS,
       preview, применение; запасной путь QR/ссылка. В подтверждении на ПК виден IP хоста,
-      подпись про QR/beacon соответствует `PRIVACY.md`.
+      подпись про QR/beacon соответствует `PRIVACY.md`. (IP хоста: проверены `HostController.host`,
+      `sync.desktop.host_ip` во всех 15 локалях и сборка Companion; визуальный прогон Desktop-окна
+      SAS не выполнялся.)
 - [ ] Повторная синхронизация: без дубликатов; плейлисты/лайки/история/настройки на месте.
 - [ ] Бейджи «Не найден» / «Только на ПК»; проигрывание синхронизированного YouTube-трека
       и обложек.
