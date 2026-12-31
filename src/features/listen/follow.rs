@@ -121,6 +121,8 @@ impl Follow {
             .map(|e| e.track.id.clone())
             .collect();
         if upcoming != ids(&q[1..]) {
+            // The host's queue replaces ours: a local Wave must stop refilling the guest queue.
+            crate::player::wave::deactivate();
             ctl::replace_upcoming(&q[1..]);
         }
         if fresh {

@@ -747,9 +747,21 @@ pub fn retune(mood: WaveMood, energy: u8, familiarity: u8) {
             return;
         }
         super::controller::replace_upcoming(&fresh);
+        let ended = with_core(|c| c.ended);
+        let active = STATUS.peek().is_active();
         set_active(true, state.mood, state.energy, state.familiarity);
         *LAST_FAIL.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        // Retune while the old song had already ended (end-refill in flight or just failed):
+        // the fresh queue starts with its first new track instead of leaving Play dead or
+        // restarting the finished song.
+        if should_advance_after_retune(ended, active) {
+            advance(false);
+        }
     });
+}
+
+fn should_advance_after_retune(ended: bool, active: bool) -> bool {
+    ended && !active
 }
 
 /// Thumbs-up for the current track in the selected mood.
@@ -804,6 +816,7 @@ pub(super) fn on_queue_end() -> bool {
         return false;
     }
     set_status(Status::FindingSimilar);
+    with_core(|c| c.ended = true);
     spawn_refill(true);
     true
 }
@@ -906,6 +919,13 @@ mod tests {
             WaveMood::Calm.search_query(50),
             WaveMood::Sad.search_query(50)
         );
+    }
+
+    #[test]
+    fn retune_advances_only_after_an_ended_queue() {
+        assert!(should_advance_after_retune(true, false));
+        assert!(!should_advance_after_retune(true, true));
+        assert!(!should_advance_after_retune(false, false));
     }
 
     #[test]
