@@ -6,6 +6,7 @@ use dioxus::prelude::*;
 use serde_json::json;
 
 use super::engine;
+use super::dispatch::with_ops;
 use super::shared;
 
 /// Length of the volume fade before the pause.
@@ -70,31 +71,39 @@ fn bump() -> u64 {
 }
 
 pub fn cancel() {
-    bump();
-    shared::update(|l| {
-        l.sleep = None;
-        l.minutes_left = None;
+    with_ops(|| {
+        bump();
+        shared::update(shared::D_SLEEP | shared::D_MINUTES, |l| {
+            l.sleep = None;
+            l.minutes_left = None;
+        });
+        shared::publish();
     });
-    shared::publish();
 }
 
 pub fn end_of_track() {
-    bump();
-    shared::update(|l| {
-        l.sleep = Some(Sleep::EndOfTrack);
-        l.minutes_left = None;
+    with_ops(|| {
+        bump();
+        shared::update(shared::D_SLEEP | shared::D_MINUTES, |l| {
+            l.sleep = Some(Sleep::EndOfTrack);
+            l.minutes_left = None;
+        });
+        shared::publish();
     });
-    shared::publish();
 }
 
 pub fn after_minutes(minutes: u64) {
-    let gen = bump();
-    let at = Instant::now() + Duration::from_secs(minutes * 60);
-    shared::update(|l| {
-        l.sleep = Some(Sleep::At(at));
-        l.minutes_left = Some(minutes);
+    let gen = with_ops(|| {
+        let gen = bump();
+        let at = Instant::now() + Duration::from_secs(minutes * 60);
+        shared::update(shared::D_SLEEP | shared::D_MINUTES, |l| {
+            l.sleep = Some(Sleep::At(at));
+            l.minutes_left = Some(minutes);
+        });
+        shared::publish();
+        (gen, at)
     });
-    shared::publish();
+    let (gen, at) = gen;
     shared::spawn_player_task(async move {
         loop {
             let now = Instant::now();
@@ -106,29 +115,35 @@ pub fn after_minutes(minutes: u64) {
                 break;
             }
             let left = Some(minutes_left(at, now));
-            shared::update(|l| l.minutes_left = left);
-            shared::publish();
+            with_ops(|| {
+                shared::update(shared::D_MINUTES, |l| l.minutes_left = left);
+                shared::publish();
+            });
             tokio::time::sleep(TICK.min(fade_at - now)).await;
         }
         engine::send(json!({ "c": "fade_pause", "secs": FADE.as_secs_f64() }));
         tokio::time::sleep(FADE).await;
         if GENERATION.load(std::sync::atomic::Ordering::Relaxed) == gen {
-            shared::update(|l| {
-                l.sleep = None;
-                l.minutes_left = None;
+            with_ops(|| {
+                shared::update(shared::D_SLEEP | shared::D_MINUTES, |l| {
+                    l.sleep = None;
+                    l.minutes_left = None;
+                });
+                shared::publish();
             });
-            shared::publish();
         }
     });
 }
 
 /// Called when a song ends on its own: `true` means stop here instead of moving on.
 pub fn stop_at_track_end() -> bool {
-    if !matches!(shared::snapshot().sleep, Some(Sleep::EndOfTrack)) {
-        return false;
-    }
-    cancel();
-    true
+    with_ops(|| {
+        if !matches!(shared::read(|l| l.sleep), Some(Sleep::EndOfTrack)) {
+            return false;
+        }
+        cancel();
+        true
+    })
 }
 
 // Local-only tests (see build.rs); `include!` keeps rustfmt from looking for the file.

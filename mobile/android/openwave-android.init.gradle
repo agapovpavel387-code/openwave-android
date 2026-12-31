@@ -58,8 +58,8 @@ gradle.afterProject { project ->
     def components = project.extensions.findByName('androidComponents')
     if (components != null) {
         components.finalizeDsl { android ->
-            def betaVersionName = System.getenv('OPENWAVE_VERSION_NAME') ?: '0.2.9-beta.2'
-            def betaVersionCode = (System.getenv('OPENWAVE_VERSION_CODE') ?: '20902') as Integer
+            def betaVersionName = System.getenv('OPENWAVE_VERSION_NAME') ?: '0.2.9-beta.3'
+            def betaVersionCode = (System.getenv('OPENWAVE_VERSION_CODE') ?: '20903') as Integer
             android.defaultConfig.applicationId = 'app.openwave.player'
             android.defaultConfig.versionCode = betaVersionCode
             android.defaultConfig.versionName = betaVersionName

@@ -11,7 +11,7 @@
 Артефакты: **OpenWave Android — Beta** (закрытая бета, APK вручную, без Google Play) и
 **OpenWave Windows Desktop Companion — Experimental Beta** (Windows x64 portable, без подписи и
 самообновления; нужен для sync/PC-аудио — upstream 0.2.7 синхронизацию не содержит). Версия
-обоих артефактов: **`0.2.9-beta.2`** (Android versionCode `20902`), applicationId
+обоих артефактов: **`0.2.9-beta.3`** (Android versionCode `20903`), applicationId
 `app.openwave.player`. Закрытая бета для приглашённых тестировщиков; сборка Android только
 `arm64-v8a`, Android 8.0+ (minSdk 26), проверено на Samsung Galaxy M22 (Android 13).
 Публичный репозиторий: https://github.com/agapovpavel387-code/openwave-android

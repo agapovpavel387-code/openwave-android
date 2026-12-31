@@ -13,6 +13,10 @@ use dioxus::prelude::*;
 
 /// Apply one message from the audio bridge.
 pub fn handle_event(event: AudioEvent) {
+    crate::player::dispatch::with_ops(|| handle_event_locked(event));
+}
+
+fn handle_event_locked(event: AudioEvent) {
     if let Some(g) = event.generation() {
         if g != with_core(|c| c.generation) {
             return;

@@ -82,7 +82,7 @@ Run
 
 Compatibility and privacy
 -------------------------
-- Use OpenWave Android 0.2.9-beta.2 (or another build explicitly using Sync Protocol v1) with
+- Use OpenWave Android 0.2.9-beta.3 (or another build explicitly using Sync Protocol v1) with
   this companion. The Android APK is distributed separately in the same GitHub pre-release.
 - While the Desktop sync window is open, a plaintext UDP beacon (port 41286) is broadcast on the
   local subnet with the PC name and a one-time link containing the sync token. Any device in the

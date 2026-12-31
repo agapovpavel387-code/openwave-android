@@ -8,8 +8,8 @@
 //! updates the signals immediately when called on the Dioxus runtime thread and otherwise wakes
 //! [`ui_sync_loop`] so the UI catches up as soon as the runtime is polled again.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use dioxus::prelude::*;
 use tokio::sync::Notify;
@@ -20,6 +20,20 @@ use crate::player::sleep::Sleep;
 use crate::player::wave::WaveView;
 use crate::ui::toast::ToastKind;
 
+/// Dirty bits for the UI mirror: a position tick only copies the position signal instead of
+/// comparing/cloning the whole queue and Wave view.
+pub(crate) const D_QUEUE: u32 = 1 << 0;
+pub(crate) const D_STATUS: u32 = 1 << 1;
+pub(crate) const D_POSITION: u32 = 1 << 2;
+pub(crate) const D_DURATION: u32 = 1 << 3;
+pub(crate) const D_VOLUME: u32 = 1 << 4;
+pub(crate) const D_MUTED: u32 = 1 << 5;
+pub(crate) const D_WAVE: u32 = 1 << 6;
+pub(crate) const D_SLEEP: u32 = 1 << 7;
+pub(crate) const D_MINUTES: u32 = 1 << 8;
+pub(crate) const D_ALL: u32 =
+    D_QUEUE | D_STATUS | D_POSITION | D_DURATION | D_VOLUME | D_MUTED | D_WAVE | D_SLEEP | D_MINUTES;
+
 /// Whether the current thread holds a Dioxus runtime context (UI/foreground tasks only).
 pub(crate) fn on_dioxus() -> bool {
     dioxus::core::Runtime::try_current().is_some()
@@ -27,38 +41,38 @@ pub(crate) fn on_dioxus() -> bool {
 
 #[derive(Clone)]
 pub struct Live {
-    pub queue: Queue,
+    /// `Arc` keeps `snapshot()`/`Live::clone()` O(1); the queue is only deep-cloned when an
+    /// operation actually needs an owned `Queue` (advance/queue edit), not on every UI read.
+    pub queue: Arc<Queue>,
     pub status: Status,
     pub position: f64,
     pub duration: f64,
     pub volume: f64,
     pub muted: bool,
-    pub wave: WaveView,
+    pub wave: Arc<WaveView>,
     pub sleep: Option<Sleep>,
     pub minutes_left: Option<u64>,
-    pub revision: u64,
 }
 
 impl Default for Live {
     fn default() -> Self {
         Self {
-            queue: Queue::new(),
+            queue: Arc::new(Queue::new()),
             status: Status::Idle,
             position: 0.0,
             duration: 0.0,
             volume: 0.8,
             muted: false,
-            wave: WaveView::default(),
+            wave: Arc::new(WaveView::default()),
             sleep: None,
             minutes_left: None,
-            revision: 0,
         }
     }
 }
 
 static LIVE: OnceLock<Mutex<Live>> = OnceLock::new();
 static UI_NOTIFY: OnceLock<Notify> = OnceLock::new();
-static UI_SYNC_REV: AtomicU64 = AtomicU64::new(0);
+static DIRTY: AtomicU32 = AtomicU32::new(D_ALL);
 static LIBRARY_DIRTY: AtomicBool = AtomicBool::new(false);
 static PENDING_TOASTS: Mutex<Vec<(ToastKind, String)>> = Mutex::new(Vec::new());
 
@@ -72,13 +86,19 @@ pub(crate) fn snapshot() -> Live {
     live().clone()
 }
 
-/// Mutate the authoritative state. Returns the new revision; never touches Dioxus signals.
-pub(crate) fn update<R>(f: impl FnOnce(&mut Live) -> R) -> (R, u64) {
+/// Cheap point read of one or more fields under the lock (never clone the queue just to read
+/// status/position). The closure must not call back into `shared`.
+pub(crate) fn read<R>(f: impl FnOnce(&Live) -> R) -> R {
+    let guard = live();
+    f(&guard)
+}
+
+/// Mutate the authoritative state and mark the given dirty bits; never touches Dioxus signals.
+pub(crate) fn update<R>(bits: u32, f: impl FnOnce(&mut Live) -> R) -> R {
     let mut guard = live();
     let result = f(&mut guard);
-    guard.revision = guard.revision.wrapping_add(1);
-    let revision = guard.revision;
-    (result, revision)
+    DIRTY.fetch_or(bits, Ordering::SeqCst);
+    result
 }
 
 pub(crate) fn notify_ui() {
@@ -103,10 +123,24 @@ fn take_library_dirty() -> bool {
 }
 
 pub(crate) fn queue_toast(kind: ToastKind, text: String) {
-    PENDING_TOASTS
+    // Cap the queue so hours frozen in the background (auto-skip errors, retries) cannot turn
+    // into an avalanche of toasts on resume. Coalesce an identical pending toast instead of
+    // repeating it.
+    const MAX_PENDING_TOASTS: usize = 8;
+    let mut list = PENDING_TOASTS
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push((kind, text));
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if list
+        .last()
+        .is_some_and(|(k, t)| *k == kind && *t == text)
+    {
+        return;
+    }
+    while list.len() >= MAX_PENDING_TOASTS {
+        list.remove(0);
+    }
+    list.push((kind, text));
+    drop(list);
     notify_ui();
 }
 
@@ -118,59 +152,80 @@ fn drain_toasts() -> Vec<(ToastKind, String)> {
     )
 }
 
-/// Copy the authoritative state into the Dioxus `GlobalSignal`s. Must run on the Dioxus runtime.
+/// Copy dirty authoritative fields into the Dioxus `GlobalSignal`s. Must run on the Dioxus
+/// runtime thread.
 pub(crate) fn sync_ui_from_live() {
     if !on_dioxus() {
         return;
     }
-    let snap = snapshot();
-    if UI_SYNC_REV.load(Ordering::SeqCst) != snap.revision {
-        // Read every guard into a value before writing anything (a live guard would block writes).
-        let q_now = { crate::player::controller::QUEUE.peek().clone() };
-        if q_now != snap.queue {
-            *crate::player::controller::QUEUE.write() = snap.queue.clone();
+    let dirty = DIRTY.swap(0, Ordering::SeqCst);
+    if dirty != 0 {
+        // `snapshot()` clones Arcs only; no deep queue/Wave clone on a position tick.
+        let snap = snapshot();
+        if dirty & D_QUEUE != 0 {
+            let q_now = { crate::player::controller::QUEUE.peek().clone() };
+            if q_now != *snap.queue {
+                *crate::player::controller::QUEUE.write() = (*snap.queue).clone();
+            }
         }
-        let status_now = { *crate::player::controller::STATUS.peek() };
-        if status_now != snap.status {
-            *crate::player::controller::STATUS.write() = snap.status;
+        if dirty & D_STATUS != 0 {
+            let status_now = { *crate::player::controller::STATUS.peek() };
+            if status_now != snap.status {
+                *crate::player::controller::STATUS.write() = snap.status;
+            }
         }
-        let pos_now = { *crate::player::controller::POSITION.peek() };
-        if (pos_now - snap.position).abs() > 1e-9 {
-            *crate::player::controller::POSITION.write() = snap.position;
+        if dirty & D_POSITION != 0 {
+            let pos_now = { *crate::player::controller::POSITION.peek() };
+            if (pos_now - snap.position).abs() > 1e-9 {
+                *crate::player::controller::POSITION.write() = snap.position;
+            }
         }
-        let dur_now = { *crate::player::controller::DURATION.peek() };
-        if (dur_now - snap.duration).abs() > 1e-9 {
-            *crate::player::controller::DURATION.write() = snap.duration;
+        if dirty & D_DURATION != 0 {
+            let dur_now = { *crate::player::controller::DURATION.peek() };
+            if (dur_now - snap.duration).abs() > 1e-9 {
+                *crate::player::controller::DURATION.write() = snap.duration;
+            }
         }
-        let vol_now = { *crate::player::controller::VOLUME.peek() };
-        if (vol_now - snap.volume).abs() > 1e-9 {
-            *crate::player::controller::VOLUME.write() = snap.volume;
+        if dirty & D_VOLUME != 0 {
+            let vol_now = { *crate::player::controller::VOLUME.peek() };
+            if (vol_now - snap.volume).abs() > 1e-9 {
+                *crate::player::controller::VOLUME.write() = snap.volume;
+            }
         }
-        let muted_now = { *crate::player::controller::MUTED.peek() };
-        if muted_now != snap.muted {
-            *crate::player::controller::MUTED.write() = snap.muted;
+        if dirty & D_MUTED != 0 {
+            let muted_now = { *crate::player::controller::MUTED.peek() };
+            if muted_now != snap.muted {
+                *crate::player::controller::MUTED.write() = snap.muted;
+            }
         }
-        let np = NowPlaying {
-            track_id: snap.queue.current().map(|e| e.track.id.clone()),
-            playing: snap.status.is_active(),
-        };
-        let np_now = { crate::player::controller::NOW_PLAYING.peek().clone() };
-        if np_now != np {
-            *crate::player::controller::NOW_PLAYING.write() = np;
+        if dirty & (D_QUEUE | D_STATUS) != 0 {
+            let np = NowPlaying {
+                track_id: snap.queue.current().map(|e| e.track.id.clone()),
+                playing: snap.status.is_active(),
+            };
+            let np_now = { crate::player::controller::NOW_PLAYING.peek().clone() };
+            if np_now != np {
+                *crate::player::controller::NOW_PLAYING.write() = np;
+            }
         }
-        let wave_now = { crate::player::wave::WAVE.peek().clone() };
-        if wave_now != snap.wave {
-            *crate::player::wave::WAVE.write() = snap.wave;
+        if dirty & D_WAVE != 0 {
+            let wave_now = { crate::player::wave::WAVE.peek().clone() };
+            if wave_now != *snap.wave {
+                *crate::player::wave::WAVE.write() = (*snap.wave).clone();
+            }
         }
-        let sleep_now = { *crate::player::sleep::SLEEP.peek() };
-        if sleep_now != snap.sleep {
-            *crate::player::sleep::SLEEP.write() = snap.sleep;
+        if dirty & D_SLEEP != 0 {
+            let sleep_now = { *crate::player::sleep::SLEEP.peek() };
+            if sleep_now != snap.sleep {
+                *crate::player::sleep::SLEEP.write() = snap.sleep;
+            }
         }
-        let left_now = { *crate::player::sleep::MINUTES_LEFT.peek() };
-        if left_now != snap.minutes_left {
-            *crate::player::sleep::MINUTES_LEFT.write() = snap.minutes_left;
+        if dirty & D_MINUTES != 0 {
+            let left_now = { *crate::player::sleep::MINUTES_LEFT.peek() };
+            if left_now != snap.minutes_left {
+                *crate::player::sleep::MINUTES_LEFT.write() = snap.minutes_left;
+            }
         }
-        UI_SYNC_REV.store(snap.revision, Ordering::SeqCst);
     }
     if take_library_dirty() {
         *crate::features::tracks::state::LIBRARY_REV.write() += 1;
@@ -212,11 +267,12 @@ mod android_bg {
     use tokio::sync::mpsc;
 
     use crate::player::controller;
+    use crate::player::dispatch::{self, BootGate, Delivery, UiBridge};
     use crate::player::engine::{AudioEvent, AudioState};
 
-    static STARTED: AtomicBool = AtomicBool::new(false);
+    static BOOT: BootGate = BootGate::new();
     static ENGINE_RAW_TX: Mutex<Option<mpsc::UnboundedSender<AudioEvent>>> = Mutex::new(None);
-    static ENGINE_UI_RX: Mutex<Option<mpsc::UnboundedReceiver<AudioEvent>>> = Mutex::new(None);
+    static ENGINE_UI: UiBridge<AudioEvent> = UiBridge::new();
 
     pub(crate) fn diag(line: &str) {
         crate::platform::android::diag_log("player", line);
@@ -241,17 +297,13 @@ mod android_bg {
 
     /// Start the raw-tokio consumer workers once (called from Android `launch()` before Dioxus).
     pub(crate) fn boot() {
-        if STARTED.swap(true, Ordering::SeqCst) {
+        if !BOOT.enter() {
             return;
         }
         let (raw_tx, mut raw_rx) = mpsc::unbounded_channel::<AudioEvent>();
-        let (ui_tx, ui_rx) = mpsc::unbounded_channel::<AudioEvent>();
         *ENGINE_RAW_TX
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(raw_tx);
-        *ENGINE_UI_RX
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ui_rx);
         crate::player::media_keys::boot_android();
         crate::backend::api::spawn_detached(async move {
             crate::logging::info("player", "event_worker_started");
@@ -259,6 +311,27 @@ mod android_bg {
             while let Some(event) = raw_rx.recv().await {
                 let foreground = crate::platform::android::app_foreground();
                 let kind = event_kind(&event);
+                let delivery = dispatch::route_event(
+                    foreground,
+                    &ENGINE_UI,
+                    event,
+                    || {
+                        crate::logging::warn_data(
+                            "player",
+                            "event_dropped_ui_dead",
+                            json!({ "kind": kind }),
+                        );
+                        diag(&format!("event_dropped_ui_dead kind={kind}"));
+                    },
+                    |event| {
+                        dispatch::with_ops(|| controller::handle_event(event));
+                    },
+                );
+                let route = match delivery {
+                    Delivery::Ui => "ui",
+                    Delivery::Background => "background",
+                    Delivery::UiDeadFallback => "background_fallback",
+                };
                 if kind != "time" && kind != "viz" {
                     crate::logging::info_data(
                         "player",
@@ -266,19 +339,12 @@ mod android_bg {
                         json!({
                             "kind": kind,
                             "foreground": foreground,
-                            "route": if foreground { "ui" } else { "background" },
-                            "generation": event.generation(),
+                            "route": route,
                         }),
                     );
                     diag(&format!(
-                        "event_consumed kind={kind} foreground={foreground} route={}",
-                        if foreground { "ui" } else { "background" }
+                        "event_consumed kind={kind} foreground={foreground} route={route}"
                     ));
-                }
-                if foreground {
-                    let _ = ui_tx.send(event);
-                } else {
-                    controller::handle_event(event);
                 }
             }
         });
@@ -315,14 +381,13 @@ mod android_bg {
                 "event_dropped_no_runtime",
                 json!({ "kind": kind }),
             );
+            diag(&format!("event_dropped_no_runtime kind={kind}"));
         }
     }
 
-    pub(crate) fn take_engine_ui_rx() -> Option<mpsc::UnboundedReceiver<AudioEvent>> {
-        ENGINE_UI_RX
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
+    /// Bind a fresh foreground event receiver (also used after a PlayerRoot remount).
+    pub(crate) fn bind_engine_ui() -> mpsc::UnboundedReceiver<AudioEvent> {
+        ENGINE_UI.bind()
     }
 }
 
@@ -336,7 +401,7 @@ pub(crate) mod tests_support {
     pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     pub(crate) fn set_queue(queue: Queue) {
-        update(|l| l.queue = queue);
+        update(D_QUEUE, |l| l.queue = Arc::new(queue));
         publish();
     }
 }
@@ -351,7 +416,7 @@ pub(crate) fn diag(line: &str) {
 pub(crate) fn diag(_line: &str) {}
 
 #[cfg(target_os = "android")]
-pub(crate) use android_bg::{boot as boot_android, deliver_event, take_engine_ui_rx};
+pub(crate) use android_bg::{bind_engine_ui, boot as boot_android, deliver_event};
 
 #[cfg(test)]
 mod tests {
@@ -377,8 +442,8 @@ mod tests {
         let bg_queue = queue.clone();
         // Simulate the raw tokio consumer: mutate state on a plain thread with no Dioxus runtime.
         std::thread::spawn(move || {
-            update(|live| {
-                live.queue = bg_queue;
+            update(D_ALL, |live| {
+                live.queue = Arc::new(bg_queue);
                 live.status = Status::Playing;
                 live.position = 12.0;
                 live.duration = 100.0;
@@ -403,6 +468,37 @@ mod tests {
             assert!((*crate::player::controller::POSITION.peek() - 12.0).abs() < 1e-9);
             assert!((*crate::player::controller::DURATION.peek() - 100.0).abs() < 1e-9);
             assert!(crate::player::controller::NOW_PLAYING.peek().playing);
+        });
+    }
+
+    #[test]
+    fn position_tick_only_marks_position_dirty_and_reads_are_point_cheap() {
+        use dioxus::prelude::*;
+
+        let _guard = tests_support::TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let queue = Queue::new().play_now(&[track("tick-a"), track("tick-b")], 0, 7);
+        update(D_ALL, |live| {
+            live.status = Status::Idle;
+            live.position = 0.0;
+            live.duration = 0.0;
+        });
+        tests_support::set_queue(queue.clone());
+        let mut dom = VirtualDom::new(|| rsx! {});
+        dom.rebuild_in_place();
+        dom.in_scope(ScopeId::ROOT, || {
+            sync_ui_from_live();
+            let before_q = crate::player::controller::QUEUE.peek().clone();
+            update(D_POSITION, |live| live.position = 42.5);
+            publish();
+            assert!((*crate::player::controller::POSITION.peek() - 42.5).abs() < 1e-9);
+            assert_eq!(crate::player::controller::QUEUE.peek().len(), 2);
+            assert_eq!(crate::player::controller::QUEUE.peek().current_uid(), Some(0));
+            assert_eq!(&*crate::player::controller::QUEUE.peek(), &before_q);
+            assert_eq!(read(|l| l.status), Status::Idle);
+            assert!((read(|l| l.position) - 42.5).abs() < 1e-9);
+            assert!((crate::player::controller::position() - 42.5).abs() < 1e-9);
         });
     }
 }

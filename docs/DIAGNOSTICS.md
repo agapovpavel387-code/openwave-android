@@ -1,6 +1,6 @@
 # OpenWave — локальная диагностика: логи, debug-режим и баг-репорты
 
-Версия: **0.2.9-beta.2** (versionCode `20902`), applicationId `app.openwave.player`.
+Версия: **0.2.9-beta.3** (versionCode `20903`), applicationId `app.openwave.player`.
 Документ описывает локальный логгер Desktop/Android, простой debug-режим на телефоне и
 генератор баг-репортов. Ничего не отправляется в сеть автоматически: все данные остаются на
 устройстве, пока пользователь сам не сохранит/не экспортирует отчёт.
@@ -69,7 +69,9 @@ Kotlin пишет в `android.log` строки вида `2026-12-30T21:15:30.45
   (`elapsed_ms`, `error`), `state_playing`, `state_paused`, `ended` (включая `sleep_timer`),
   `advance` (`auto`, `action`), `media_key_apply` (`foreground`),
   `event_dropped_no_runtime`/`media_key_dropped_no_runtime` (событие/ключ пришёл до старта
-  raw-worker'а). Критичные строки (`event_deliver/event_consumed` для state/media-key,
+  raw-worker'а), `event_dropped_ui_dead` (foreground-потребитель отсутствует/мёртв после
+  ремоунта PlayerRoot — событие применено inline, не потеряно; UI-канал перепривязывается
+  свежим `bind`). Критичные строки (`event_deliver/event_consumed` для state/media-key,
   `load_*`, `advance`, `ended`, `media_key_apply`) зеркалируются в Kotlin `DiagLog`/logcat
   через `platformCall("diagLog")`, поэтому цепочка фонового перехода видна в
   `adb logcat -s OpenWave` даже на release-сборке; `time`/`viz` не зеркалируются.
@@ -192,18 +194,18 @@ apply_done (ack_ok=true)`. В баг-репорте телефона после 
   package_bytes=31520268) → pair_request → pair_waiting_confirmation → pair_confirmed →
   package_delivered → ack_request` через loopback-туннель.
 
-## Сборка 0.2.9-beta.2
+## Сборка 0.2.9-beta.3
 
 > **Примечание для публичного репозитория.** Хеши коммитов в разделах о сборках относятся к
 > приватной истории разработки (`master`) и не входят в публичный `main`; сборки beta.1–beta.5
 > не публиковались на GitHub. Первый публичный релиз — beta.6; актуальные артефакты — в GitHub
 > Releases. Полная таблица сетевых обращений и приватность — в [PRIVACY.md](PRIVACY.md).
 
-- APK: `OpenWave-Android-0.2.9-beta.2-arm64-v8a-release.apk` (asset релиза; локально — `dist/`)
+- APK: `OpenWave-Android-0.2.9-beta.3-arm64-v8a-release.apk` (asset релиза; локально — `dist/`)
 - Размер: 23 362 068 байт (22.28 МБ), только `arm64-v8a`
 - SHA-256: `a921a2498e325dbde491f1f7f0bb7726f012e5ddf43d9cd7f1b25899225133d3`
 - Build reference: `be3371bfec01` (приватная история разработки; не коммит публичного `main`)
-- Комплект рассылки: `OpenWave-Android-0.2.9-beta.2-first-beta.zip` (asset релиза)
+- Комплект рассылки: `OpenWave-Android-0.2.9-beta.3-first-beta.zip` (asset релиза)
   (22 143 770 байт, SHA-256 `4e33f94fb965360d4e20a9f5454475973e54597e3620f661a3946ab3be7c505f`)
 - Подпись V2: `CN=OpenWave Beta`, SHA-256 `a151114523d94df992e798a972212b89e502aed08fd0a63bb231ae0649bd2b4f`
 - Изменения: автопоиск ПК в Wi-Fi (UDP 41286) и подключение одним нажатием в синхронизации,

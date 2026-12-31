@@ -34,6 +34,10 @@ pub struct Session {
 pub static SESSION: GlobalSignal<Option<Session>> = Signal::global(|| None);
 pub static DIALOG_OPEN: GlobalSignal<bool> = Signal::global(|| false);
 
+/// Thread-safe mirror of "this device is a listen-together guest" so queue operations can check
+/// it without touching the Dioxus `SESSION` signal from raw tokio tasks.
+static GUEST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 const TICK: Duration = Duration::from_millis(500);
 /// Time the relay connections get to pass on the last message when a session ends.
 const GOODBYE: Duration = Duration::from_millis(1500);
@@ -87,6 +91,7 @@ fn open(key: SigningKey, code: String, host: bool) {
         Ok(c) => c,
         Err(_) => return toast_error(t("share.error.offline")),
     };
+    GUEST.store(!host, std::sync::atomic::Ordering::SeqCst);
     *SESSION.write() = Some(Session {
         code: code.clone(),
         host,
@@ -106,6 +111,7 @@ fn open(key: SigningKey, code: String, host: bool) {
 
 /// End the session (host: tell the guests first).
 pub fn leave() {
+    GUEST.store(false, std::sync::atomic::Ordering::SeqCst);
     let host = SESSION.peek().as_ref().is_some_and(|s| s.host);
     if host {
         send(&Msg::End);
@@ -124,8 +130,10 @@ pub fn leave() {
 }
 
 /// Guest: send `tracks` to the host's queue. `false` when not a guest (add them locally).
+/// Safe to call from raw tokio tasks: uses the atomic guest flag, not the Dioxus `SESSION`
+/// signal, and the thread-local send simply no-ops off the UI thread.
 pub fn suggest(tracks: &[Track]) -> bool {
-    if SESSION.peek().as_ref().is_none_or(|s| s.host) {
+    if !GUEST.load(std::sync::atomic::Ordering::SeqCst) {
         return false;
     }
     let catalog: Vec<Track> = tracks.iter().filter(|t| !t.is_local()).cloned().collect();
@@ -173,6 +181,7 @@ async fn run(mut conn: Connection, code: String, host: bool) {
                     }
                     Msg::End if !host => {
                         toast(t("listen.ended"));
+                        GUEST.store(false, std::sync::atomic::Ordering::SeqCst);
                         LIVE.with(|l| l.borrow_mut().take());
                         *SESSION.write() = None;
                         return;

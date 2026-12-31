@@ -230,7 +230,6 @@ mod imp {
 /// events, while next/previous are routed to OpenWave's Rust controller by `OpenWavePlayer`.
 #[cfg(all(ow_mobile, target_os = "android"))]
 mod imp {
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
 
     use serde_json::json;
@@ -238,46 +237,62 @@ mod imp {
 
     use crate::model::Track;
     use crate::player::controller::{self, Status};
+    use crate::player::dispatch::{self, BootGate, Delivery, UiBridge};
     use crate::player::shared;
 
-    static STARTED: AtomicBool = AtomicBool::new(false);
+    static BOOT: BootGate = BootGate::new();
     static RAW_TX: Mutex<Option<mpsc::UnboundedSender<String>>> = Mutex::new(None);
-    static UI_RX: Mutex<Option<mpsc::UnboundedReceiver<String>>> = Mutex::new(None);
+    static KEY_UI: UiBridge<String> = UiBridge::new();
 
     /// Start the raw tokio consumer once (called from `player::shared::boot_android` before
     /// Dioxus launches). Background keys are applied directly; foreground keys are forwarded to
-    /// the Dioxus consumer so the UI signals update synchronously.
+    /// the Dioxus consumer so the UI signals update synchronously. A dead/missing UI consumer
+    /// falls back to inline application (`event_dropped_ui_dead`) instead of losing the key.
     pub(crate) fn boot_android() {
-        if STARTED.swap(true, Ordering::SeqCst) {
+        if !BOOT.enter() {
             return;
         }
         let (raw_tx, mut raw_rx) = mpsc::unbounded_channel::<String>();
-        let (ui_tx, ui_rx) = mpsc::unbounded_channel::<String>();
         *RAW_TX
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(raw_tx);
-        *UI_RX
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ui_rx);
         crate::backend::api::spawn_detached(async move {
             crate::logging::info("player", "media_key_worker_started");
             shared::diag("media_key_worker_started");
             while let Some(name) = raw_rx.recv().await {
                 let foreground = crate::platform::android::app_foreground();
-                let route = if foreground { "ui" } else { "background" };
+                let key_for_log = name.clone();
+                let delivery = dispatch::route_event(
+                    foreground,
+                    &KEY_UI,
+                    name,
+                    || {
+                        crate::logging::warn_data(
+                            "player",
+                            "event_dropped_ui_dead",
+                            json!({ "kind": "media_key", "key": key_for_log }),
+                        );
+                        shared::diag(&format!(
+                            "event_dropped_ui_dead kind=media_key key={key_for_log}"
+                        ));
+                    },
+                    |name| {
+                        dispatch::with_ops(|| apply_name(&name));
+                    },
+                );
+                let route = match delivery {
+                    Delivery::Ui => "ui",
+                    Delivery::Background => "background",
+                    Delivery::UiDeadFallback => "background_fallback",
+                };
                 crate::logging::info_data(
                     "player",
                     "event_consumed",
-                    json!({ "kind": "media_key", "key": name, "foreground": foreground, "route": route }),
+                    json!({ "kind": "media_key", "key": key_for_log, "foreground": foreground, "route": route }),
                 );
                 shared::diag(&format!(
-                    "event_consumed kind=media_key key={name} foreground={foreground} route={route}"
+                    "event_consumed kind=media_key key={key_for_log} foreground={foreground} route={route}"
                 ));
-                if foreground {
-                    let _ = ui_tx.send(name);
-                } else {
-                    apply_name(&name);
-                }
             }
         });
     }
@@ -310,40 +325,37 @@ mod imp {
 
     pub async fn run(_hwnd: isize) {
         boot_android();
-        let Some(mut rx) = UI_RX
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-        else {
-            crate::logging::warn("player", "media_key_ui_rx_missing");
-            return;
-        };
+        // Rebind on every mount: rebinding replaces the sender, so a remount in a warm process
+        // gets a fresh receiver instead of the one-shot receiver of the previous UI tree.
+        let mut rx = KEY_UI.bind();
         while let Some(name) = rx.recv().await {
             apply_name(&name);
         }
     }
 
     fn apply_name(name: &str) {
-        crate::logging::info_data(
-            "player",
-            "media_key_apply",
-            json!({
-                "key": name,
-                "foreground": crate::platform::android::app_foreground(),
-            }),
-        );
-        shared::diag(&format!(
-            "media_key_apply key={name} foreground={}",
-            crate::platform::android::app_foreground()
-        ));
-        match name {
-            "play" => controller::resume(),
-            "pause" | "stop" => controller::pause(),
-            "toggle" => controller::toggle_pause(),
-            "next" => controller::next(),
-            "previous" => controller::previous(),
-            _ => {}
-        }
+        crate::player::dispatch::with_ops(|| {
+            crate::logging::info_data(
+                "player",
+                "media_key_apply",
+                json!({
+                    "key": name,
+                    "foreground": crate::platform::android::app_foreground(),
+                }),
+            );
+            shared::diag(&format!(
+                "media_key_apply key={name} foreground={}",
+                crate::platform::android::app_foreground()
+            ));
+            match name {
+                "play" => controller::resume(),
+                "pause" | "stop" => controller::pause(),
+                "toggle" => controller::toggle_pause(),
+                "next" => controller::next(),
+                "previous" => controller::previous(),
+                _ => {}
+            }
+        });
     }
 
     pub fn update_track(track: Option<&Track>) {

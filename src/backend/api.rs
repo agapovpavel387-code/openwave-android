@@ -99,6 +99,8 @@ fn backend_ref() -> ApiResult<&'static Backend> {
 pub(crate) fn spawn_detached(fut: impl Future<Output = ()> + Send + 'static) {
     if let Ok(b) = backend_ref() {
         drop(b.rt.spawn(fut));
+    } else {
+        crate::logging::warn("backend", "spawn_detached_without_backend");
     }
 }
 

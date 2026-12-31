@@ -18,8 +18,8 @@
 #   OPENWAVE_TOOLCHAIN          toolchain root (auto-detected as ..\toolchain when present)
 #   OPENWAVE_GRADLE_USER_HOME   repo-local Gradle home (default: <repo>\.gradle-user)
 #   CARGO_TARGET_DIR            Cargo target dir (default: <repo>\target)
-#   OPENWAVE_VERSION_NAME       default: 0.2.9-beta.2
-#   OPENWAVE_VERSION_CODE       default: 20902
+#   OPENWAVE_VERSION_NAME       default: 0.2.9-beta.3
+#   OPENWAVE_VERSION_CODE       default: 20903
 
 param(
     [switch]$DebugBuild,
@@ -123,8 +123,8 @@ $env:AR_aarch64_linux_android = Join-Path $NdkBin 'llvm-ar.exe'
 $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = $clang
 
 # Beta version + Git commit embedded in Rust (About) and the APK (Gradle init script).
-if (-not $env:OPENWAVE_VERSION_NAME) { $env:OPENWAVE_VERSION_NAME = '0.2.9-beta.2' }
-if (-not $env:OPENWAVE_VERSION_CODE) { $env:OPENWAVE_VERSION_CODE = '20902' }
+if (-not $env:OPENWAVE_VERSION_NAME) { $env:OPENWAVE_VERSION_NAME = '0.2.9-beta.3' }
+if (-not $env:OPENWAVE_VERSION_CODE) { $env:OPENWAVE_VERSION_CODE = '20903' }
 $commit = 'dev'
 try {
     $commit = (& git -C $Repo rev-parse --short=12 HEAD 2>$null | Select-Object -First 1).Trim()

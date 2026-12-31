@@ -27,16 +27,18 @@ pub fn schedule_persist() {
 
 /// Write the queue and position right now.
 pub fn persist_now() {
-    with_core(|c| {
-        c.persist_token += 1;
-        c.last_persist_ms = library::now_ms();
+    super::dispatch::with_ops(|| {
+        with_core(|c| {
+            c.persist_token += 1;
+            c.last_persist_ms = library::now_ms();
+        });
+        let queue = queue_snapshot();
+        let snapshot = (!queue.is_empty()).then(|| {
+            let duration_ms = queue.current().map_or(0, |e| e.track.duration_ms);
+            queue.snapshot(policy::snapshot_position_ms(controller::position(), duration_ms))
+        });
+        update_library(|lib| lib.set_last_queue(snapshot));
     });
-    let queue = queue_snapshot();
-    let snapshot = (!queue.is_empty()).then(|| {
-        let duration_ms = queue.current().map_or(0, |e| e.track.duration_ms);
-        queue.snapshot(policy::snapshot_position_ms(controller::position(), duration_ms))
-    });
-    update_library(|lib| lib.set_last_queue(snapshot));
 }
 
 /// Save the queue and write every store now. The window loop ends with `process::exit`, so
@@ -80,23 +82,25 @@ pub fn record_play_once() {
 
 /// Restore the last queue (paused, nothing loaded yet) when "resume queue" is on.
 pub fn restore() {
-    if !queue_snapshot().is_empty() || !store::settings().get().resume_queue {
-        return;
-    }
-    let lib = store::library().get();
-    let Some(snapshot) = lib.last_queue.as_ref() else {
-        return;
-    };
-    if snapshot.tracks.is_empty() || snapshot.current.is_none() {
-        return;
-    }
-    let queue = Queue::restore(snapshot, fresh_seed());
-    let secs = snapshot.position_ms as f64 / 1000.0;
-    let duration = queue
-        .current()
-        .map_or(0.0, |e| e.track.duration_ms as f64 / 1000.0);
-    controller::commit_queue(queue);
-    with_core(|c| c.resume_secs = secs);
-    set_position(secs);
-    set_duration(duration);
+    super::dispatch::with_ops(|| {
+        if !queue_snapshot().is_empty() || !store::settings().get().resume_queue {
+            return;
+        }
+        let lib = store::library().get();
+        let Some(snapshot) = lib.last_queue.as_ref() else {
+            return;
+        };
+        if snapshot.tracks.is_empty() || snapshot.current.is_none() {
+            return;
+        }
+        let queue = Queue::restore(snapshot, fresh_seed());
+        let secs = snapshot.position_ms as f64 / 1000.0;
+        let duration = queue
+            .current()
+            .map_or(0.0, |e| e.track.duration_ms as f64 / 1000.0);
+        controller::commit_queue(queue);
+        with_core(|c| c.resume_secs = secs);
+        set_position(secs);
+        set_duration(duration);
+    });
 }

@@ -10,10 +10,10 @@
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File scripts/build-beta-bundle.ps1
-#   powershell -ExecutionPolicy Bypass -File scripts/build-beta-bundle.ps1 -Version 0.2.9-beta.2 -Apk path\to\app.apk
+#   powershell -ExecutionPolicy Bypass -File scripts/build-beta-bundle.ps1 -Version 0.2.9-beta.3 -Apk path\to\app.apk
 
 param(
-    [string]$Version = '0.2.9-beta.2',
+    [string]$Version = '0.2.9-beta.3',
     [string]$Apk = ''
 )
 

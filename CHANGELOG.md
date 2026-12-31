@@ -5,6 +5,42 @@ the upstream OpenWave desktop changelog for the shared 0.2.7 baseline. The forma
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.9-beta.3] - 2026-12-31
+
+### Fixed (T1/T2 — controller serialization and dead-UI fallback)
+
+- **T1 (P1) — controller ops serialization:** all state-mutating controller entry points
+  (transport, queue edits, events, loader apply/failure, radio/Wave/refill, sleep timer, session
+  persist and Android media-key apply) now run under a reentrant global ops lock
+  (`player::dispatch::with_ops`; no lock is held across `.await`).
+  UI scheduler and raw tokio workers can no longer interleave `advance`/`start_current` with
+  `pause`/`resume` and leave the engine playing while `Live` says Paused. Unit tests cover
+  reentrancy, parallel counter serialization and a boundary advance/pause/resume race.
+- **T2 (P2) — dead UI consumer fallback:** foreground event/media-key channels are no longer
+  one-shot receivers. `player::dispatch::UiBridge` stores the current sender and `bind()` creates
+  a fresh receiver on every UI mount (PlayerRoot remount in a warm process); when the UI consumer
+  is missing or its receiver is dead, the worker applies the event inline and logs
+  `event_dropped_ui_dead` (`route=background_fallback`) instead of silently losing it. Covered by
+  host tests for flip routing, dead-consumer fallback and re-binding.
+- **T3 (P2) — hot-path reads:** `Live` stores the queue and Wave view in `Arc` (O(1) snapshot),
+  point getters (`shared::read`) replace whole-state clones for status/position/duration/volume/
+  current track, and `sync_ui_from_live` uses per-field dirty bits, so a position tick only
+  touches the position signal instead of comparing/cloning the queue. Unit test covers
+  position-only dirty sync.
+- **T4 (P2) — testable routing core:** routing/boot/ops logic moved out of `#[cfg(android)]` into
+  `src/player/dispatch.rs` and is exercised by host `cargo test`: foreground↔background flip
+  applies each event exactly once, dead UI fallback, re-binding, idempotent boot gate,
+  serialization and boundary race.
+- **T5 (P2/P3) — Phone Remote limitation documented:** `src/features/remote/mod.rs` remains on the
+  Dioxus UI task and does not process remote commands while the app is backgrounded/locked; this
+  is now recorded in `docs/BETA.md`.
+- **T6 (P3) — hygiene:** `spawn_detached` warns when the backend runtime is not initialized;
+  listen-together guest state is mirrored in an atomic flag so `controller::add_tracks` no longer
+  reads the Dioxus `SESSION` signal; pending background toasts are capped (8) and identical
+  consecutive toasts coalesced.
+- Version pair bumped to **0.2.9-beta.3 / 20903**; `cargo test --locked`: **325 passed, 0 failed,
+  2 ignored**.
+
 ## [0.2.9-beta.2] - 2026-12-31
 
 ### Fixed (area 2 — background auto-next and media keys on the lock screen)

@@ -16,4 +16,5 @@ pub mod session;
 pub mod sleep;
 pub mod visualizer;
 pub mod wave;
+pub(crate) mod dispatch;
 pub(crate) mod shared;

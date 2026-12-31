@@ -174,10 +174,9 @@ mod android {
     pub async fn run_events(mut handler: impl FnMut(AudioEvent)) {
         // Restore saved effects (EQ, bass, reverb, speed/pitch) on the native player at startup.
         crate::player::effects::push_current();
-        let Some(mut rx) = crate::player::shared::take_engine_ui_rx() else {
-            crate::logging::warn("player", "engine_ui_rx_missing");
-            return;
-        };
+        // Bind a fresh receiver on every mount: a PlayerRoot remount in a warm process must not
+        // leave the raw worker sending to a dropped receiver.
+        let mut rx = crate::player::shared::bind_engine_ui();
         while let Some(event) = rx.recv().await {
             handler(event);
         }

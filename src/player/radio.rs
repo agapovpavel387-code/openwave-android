@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use super::controller::{
     advance, commit_queue, current_track, queue_snapshot, set_status, status, with_core, Status,
 };
+use super::dispatch::with_ops;
 use super::policy;
 use super::queue::{Queue, Repeat};
 use crate::backend::{api, Coded};
@@ -24,21 +25,23 @@ static AHEAD_FOR: Mutex<Option<String>> = Mutex::new(None);
 /// While the second-to-last or last song of the queue plays, look the next batch up so the end of the queue does
 /// not wait for the catalog (measured about 0.8 to 1.1 s).
 pub(super) fn prefetch_radio() {
-    let queue = queue_snapshot();
-    if queue.upcoming().len() > 1 || queue.repeat() != Repeat::Off {
+    let Some(id) = with_ops(|| {
+        let queue = queue_snapshot();
+        if queue.upcoming().len() > 1 || queue.repeat() != Repeat::Off {
+            return None;
+        }
+        let seed = queue
+            .upcoming()
+            .last()
+            .map(|e| e.track.clone())
+            .or_else(|| queue.current().map(|e| e.track.clone()))?;
+        if !store::settings().get().autoplay_similar || seed.is_local() {
+            return None;
+        }
+        Some(seed.id.to_string())
+    }) else {
         return;
-    }
-    // The song the queue will end on: the last upcoming one, or the current one.
-    let seed = queue
-        .upcoming()
-        .last()
-        .map(|e| e.track.clone())
-        .or_else(|| queue.current().map(|e| e.track.clone()));
-    let Some(track) = seed else { return };
-    if !store::settings().get().autoplay_similar || track.is_local() {
-        return;
-    }
-    let id = track.id.to_string();
+    };
     let known = AHEAD
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -86,61 +89,69 @@ pub(super) fn queue_similar(seed: Track) {
         let Ok(list) = api::radio(&seed.id).await else {
             return;
         };
-        let still_on_seed = current_track().is_some_and(|t| t.id == seed.id);
-        if !still_on_seed || status() == Status::FindingSimilar {
-            return;
-        }
-        let fresh = fresh_tracks(&queue_snapshot(), list);
-        if fresh.is_empty() {
-            return;
-        }
-        let queue = queue_snapshot().add_last(&fresh);
-        commit_queue(queue);
+        with_ops(|| {
+            let still_on_seed = current_track().is_some_and(|t| t.id == seed.id);
+            if !still_on_seed || status() == Status::FindingSimilar {
+                return;
+            }
+            let fresh = fresh_tracks(&queue_snapshot(), list);
+            if fresh.is_empty() {
+                return;
+            }
+            let queue = queue_snapshot().add_last(&fresh);
+            commit_queue(queue);
+        });
     });
 }
 
 pub(super) fn on_queue_end() {
-    if super::wave::on_queue_end() {
-        return;
-    }
-    set_status(Status::Paused);
-    with_core(|c| c.ended = true);
-    let settings = store::settings().get();
-    let Some(track) = current_track() else { return };
-    if !settings.autoplay_similar || track.is_local() {
-        return;
-    }
-    if let Some(list) = take_ahead(&track.id) {
-        apply_similar(Ok(list));
-        return;
-    }
-    set_status(Status::FindingSimilar);
-    let generation = with_core(|c| c.generation);
-    super::shared::spawn_player_task(async move {
-        let found = api::radio(&track.id).await;
-        if with_core(|c| c.generation) != generation {
+    with_ops(|| {
+        if super::wave::on_queue_end() {
             return;
         }
-        apply_similar(found);
+        set_status(Status::Paused);
+        with_core(|c| c.ended = true);
+        let settings = store::settings().get();
+        let Some(track) = current_track() else { return };
+        if !settings.autoplay_similar || track.is_local() {
+            return;
+        }
+        if let Some(list) = take_ahead(&track.id) {
+            apply_similar(Ok(list));
+            return;
+        }
+        set_status(Status::FindingSimilar);
+        let generation = with_core(|c| c.generation);
+        super::shared::spawn_player_task(async move {
+            let found = api::radio(&track.id).await;
+            with_ops(|| {
+                if with_core(|c| c.generation) != generation {
+                    return;
+                }
+                apply_similar(found);
+            });
+        });
     });
 }
 
 /// Queue the similar songs that are new and play the first; stay paused when there are none.
 fn apply_similar(found: Result<Vec<Track>, crate::backend::ApiError>) {
-    let fresh = match found {
-        Ok(list) => fresh_tracks(&queue_snapshot(), list),
-        Err(e) => {
-            toast_error(e.user_message());
-            vec![]
+    with_ops(|| {
+        let fresh = match found {
+            Ok(list) => fresh_tracks(&queue_snapshot(), list),
+            Err(e) => {
+                toast_error(e.user_message());
+                vec![]
+            }
+        };
+        if fresh.is_empty() {
+            set_status(Status::Paused);
+            return;
         }
-    };
-    if fresh.is_empty() {
-        set_status(Status::Paused);
-        return;
-    }
-    let queue = queue_snapshot().add_last(&fresh);
-    commit_queue(queue);
-    advance(false);
+        let queue = queue_snapshot().add_last(&fresh);
+        commit_queue(queue);
+        advance(false);
+    });
 }
 
 /// Radio results that are not already queued, capped to a batch.
