@@ -288,6 +288,14 @@ mod android {
             return;
         };
         let key: String = text.into();
+        crate::logging::info_data(
+            "player",
+            "media_key",
+            serde_json::json!({
+                "key": key,
+                "foreground": crate::platform::android::app_foreground(),
+            }),
+        );
         crate::player::media_keys::deliver_android_key(&key);
     }
 }

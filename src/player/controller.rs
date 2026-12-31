@@ -273,9 +273,30 @@ pub fn advance(auto: bool) {
     let step = QUEUE.peek().next(auto);
     commit_queue(step.queue);
     match step.action {
-        Action::Play => start_current(0.0, true),
-        Action::Restart => restart(),
-        Action::Stop => on_queue_end(),
+        Action::Play => {
+            crate::logging::info_data(
+                "player",
+                "advance",
+                serde_json::json!({ "auto": auto, "action": "play" }),
+            );
+            start_current(0.0, true);
+        }
+        Action::Restart => {
+            crate::logging::info_data(
+                "player",
+                "advance",
+                serde_json::json!({ "auto": auto, "action": "restart" }),
+            );
+            restart();
+        }
+        Action::Stop => {
+            crate::logging::info_data(
+                "player",
+                "advance",
+                serde_json::json!({ "auto": auto, "action": "stop" }),
+            );
+            on_queue_end();
+        }
     }
 }
 

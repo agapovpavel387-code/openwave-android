@@ -263,12 +263,18 @@ mod imp {
             "stop" => Key::Stop,
             _ => return,
         };
-        if let Some(tx) = KEYS
+        let sender = KEYS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-        {
+            .clone();
+        if let Some(tx) = sender {
             let _ = tx.send(key);
+        } else {
+            crate::logging::warn_data(
+                "player",
+                "media_key_dropped_no_runtime",
+                serde_json::json!({ "key": name }),
+            );
         }
     }
 
@@ -283,6 +289,24 @@ mod imp {
     }
 
     fn apply(key: Key) {
+        let name = match key {
+            Key::Play => "play",
+            Key::Pause => "pause",
+            Key::Toggle => "toggle",
+            Key::Next => "next",
+            Key::Previous => "previous",
+            Key::Stop => "stop",
+            Key::SeekBy(_) => "seek_by",
+            Key::SeekTo(_) => "seek_to",
+        };
+        crate::logging::info_data(
+            "player",
+            "media_key_apply",
+            serde_json::json!({
+                "key": name,
+                "foreground": crate::platform::android::app_foreground(),
+            }),
+        );
         match key {
             Key::Play => controller::resume(),
             Key::Pause | Key::Stop => controller::pause(),

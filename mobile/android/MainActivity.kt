@@ -16,10 +16,13 @@ import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.PresetReverb
 import android.media.audiofx.Visualizer
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.util.Log
@@ -230,16 +233,40 @@ class MainActivity : WryActivity() {
         handleIntent(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        DiagLog.i("activity", "onStart")
+    }
+
     override fun onResume() {
         super.onResume()
+        isForeground = true
         DiagLog.i("activity", "onResume")
         OpenWaveNetworkMonitor.ensureRegistered(applicationContext)
+        OpenWavePlaybackService.active?.onAppForeground()
         // C7: retry a background-refused dataSync service start and resume a blocked queue.
         OpenWaveBridge.nativeOnAppForeground()
     }
 
+    override fun onPause() {
+        isForeground = false
+        DiagLog.i("activity", "onPause")
+        OpenWavePlaybackService.active?.onAppBackground()
+        OpenWaveBridge.nativeOnAppBackground()
+        super.onPause()
+    }
+
+    override fun onStop() {
+        DiagLog.i("activity", "onStop")
+        DiagLog.flush()
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        DiagLog.i("activity", "onDestroy")
+        isForeground = false
         if (current === this) current = null
+        DiagLog.flush()
         super.onDestroy()
     }
 
@@ -548,6 +575,12 @@ object OpenWaveBridge {
 
     @JvmStatic
     external fun nativeOnAppForeground()
+
+    @JvmStatic
+    external fun nativeOnAppBackground()
+
+    @JvmStatic
+    external fun nativeOnDownloadAction(action: String)
 }
 
 /** Instance methods Rust calls through a global reference captured in `nativeInit`. */
@@ -757,18 +790,22 @@ class OpenWavePlayer(player: Player) : ForwardingPlayer(player) {
         getAvailableCommands().contains(command) || super.isCommandAvailable(command)
 
     override fun seekToNext() {
+        OpenWavePlaybackService.active?.beginTransition("media_key_next")
         OpenWaveBridge.nativeOnMediaKey("next")
     }
 
     override fun seekToNextMediaItem() {
+        OpenWavePlaybackService.active?.beginTransition("media_key_next")
         OpenWaveBridge.nativeOnMediaKey("next")
     }
 
     override fun seekToPrevious() {
+        OpenWavePlaybackService.active?.beginTransition("media_key_previous")
         OpenWaveBridge.nativeOnMediaKey("previous")
     }
 
     override fun seekToPreviousMediaItem() {
+        OpenWavePlaybackService.active?.beginTransition("media_key_previous")
         OpenWaveBridge.nativeOnMediaKey("previous")
     }
 }
@@ -796,16 +833,100 @@ class OpenWavePlaybackService : MediaSessionService() {
     private var visualizer: Visualizer? = null
     private var visualizerWanted = false
     private var fadeRunnable: Runnable? = null
+    private var transitionWakeLock: PowerManager.WakeLock? = null
+    private var transitionWifiLock: WifiManager.WifiLock? = null
+    private var transitionTimeout: Runnable? = null
+    private var appForeground: Boolean = MainActivity.isForeground
     private val prefs by lazy { getSharedPreferences("openwave_playback", MODE_PRIVATE) }
 
     private val timeTick = object : Runnable {
         override fun run() {
-            if (player?.isPlaying == true) {
+            // UI position updates only while the activity is visible, at 1 Hz (was 4 Hz even in
+            // the background). Lock-screen progress comes from the MediaSession itself.
+            if (player?.isPlaying == true && appForeground && MainActivity.isForeground) {
                 emitTime()
-                handler.postDelayed(this, 250)
+                handler.postDelayed(this, 1000)
             } else {
                 timerRunning = false
             }
+        }
+    }
+
+    fun onAppForeground() {
+        appForeground = true
+        DiagLog.i("playback", "app_foreground")
+        val playing = player?.isPlaying == true
+        if (playing && !timerRunning) {
+            timerRunning = true
+            handler.post(timeTick)
+        }
+        if (visualizerWanted && playing) startVisualizer()
+    }
+
+    fun onAppBackground() {
+        appForeground = false
+        DiagLog.i("playback", "app_background")
+        handler.removeCallbacks(timeTick)
+        timerRunning = false
+        releaseVisualizer("background")
+    }
+
+    /**
+     * Short partial-WakeLock + Wi-Fi lock covering background auto-next / media-key dispatch:
+     * from `ended` or next/prev until the next `load`/`play`/error arrives, capped at 45 s.
+     */
+    @Suppress("DEPRECATION")
+    fun beginTransition(reason: String) {
+        try {
+            if (transitionWifiLock == null) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                transitionWifiLock = wm.createWifiLock(
+                    WifiManager.WIFI_MODE_FULL,
+                    "openwave:transition",
+                ).apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }
+            if (transitionWakeLock == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                transitionWakeLock = pm.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "openwave:transition",
+                ).apply {
+                    setReferenceCounted(false)
+                    acquire(TRANSITION_TIMEOUT_MS + 5_000L)
+                }
+            }
+            transitionTimeout?.let { handler.removeCallbacks(it) }
+            val timeout = Runnable { endTransition("timeout") }
+            transitionTimeout = timeout
+            handler.postDelayed(timeout, TRANSITION_TIMEOUT_MS)
+            DiagLog.i(
+                "playback",
+                "transition_lock_acquire reason=$reason timeout_ms=$TRANSITION_TIMEOUT_MS"
+            )
+        } catch (e: Throwable) {
+            Log.w("OpenWave", "cannot acquire transition lock", e)
+            DiagLog.w("playback", "transition_lock_failed ${e.javaClass.simpleName}: ${e.message}")
+        }
+    }
+
+    fun endTransition(reason: String) {
+        val timeout = transitionTimeout
+        if (timeout != null) handler.removeCallbacks(timeout)
+        transitionTimeout = null
+        val hadWake = transitionWakeLock != null
+        val hadWifi = transitionWifiLock != null
+        try { transitionWakeLock?.let { if (it.isHeld) it.release() } } catch (_: Throwable) {}
+        transitionWakeLock = null
+        try { transitionWifiLock?.let { if (it.isHeld) it.release() } } catch (_: Throwable) {}
+        transitionWifiLock = null
+        if (hadWake || hadWifi) {
+            DiagLog.i(
+                "playback",
+                "transition_lock_release reason=$reason wifi=$hadWifi wake=$hadWake"
+            )
         }
     }
 
@@ -830,16 +951,20 @@ class OpenWavePlaybackService : MediaSessionService() {
         val forward = OpenWavePlayer(exo)
         exo.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                DiagLog.i("playback", "is_playing=$isPlaying")
                 if (isPlaying) {
+                    endTransition("playing")
                     ensureAudioSession(exo)
+                    if (visualizerWanted && appForeground) startVisualizer()
                     emitState("playing")
-                    if (!timerRunning) {
+                    if (!timerRunning && appForeground) {
                         timerRunning = true
                         handler.post(timeTick)
                     }
                 } else {
                     // A fade that was interrupted by a system pause must not leave volume lowered.
                     if (fadeRunnable != null) cancelFade(restore = true)
+                    releaseVisualizer("not_playing")
                     if (exo.playbackState == Player.STATE_READY || exo.playbackState == Player.STATE_BUFFERING) {
                         emitState(if (exo.playWhenReady) "buffering" else "paused")
                     }
@@ -849,6 +974,14 @@ class OpenWavePlaybackService : MediaSessionService() {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                val name = when (playbackState) {
+                    Player.STATE_IDLE -> "idle"
+                    Player.STATE_BUFFERING -> "buffering"
+                    Player.STATE_READY -> "ready"
+                    Player.STATE_ENDED -> "ended"
+                    else -> "state_$playbackState"
+                }
+                DiagLog.i("playback", "playback_state=$name")
                 when (playbackState) {
                     Player.STATE_BUFFERING -> emitState("buffering")
                     Player.STATE_READY -> {
@@ -857,6 +990,7 @@ class OpenWavePlaybackService : MediaSessionService() {
                         if (exo.isPlaying) emitState("playing")
                     }
                     Player.STATE_ENDED -> {
+                        beginTransition("ended")
                         emitTime()
                         emitState("ended")
                     }
@@ -867,6 +1001,7 @@ class OpenWavePlaybackService : MediaSessionService() {
             override fun onPlayerError(error: PlaybackException) {
                 Log.e("OpenWave", "playback error: ${error.errorCodeName}", error)
                 DiagLog.e("playback", "player_error ${error.errorCodeName}", error)
+                endTransition("player_error")
                 emitError(0)
             }
         })
@@ -907,8 +1042,9 @@ class OpenWavePlaybackService : MediaSessionService() {
 
     /** Stop playback, drop the MediaSession and forget persisted playback state ("delete all data"). */
     fun wipeAndStop() {
+        endTransition("wipe")
         cancelFade(restore = false)
-        releaseVisualizer()
+        releaseVisualizer("wipe")
         releaseEffects()
         try { player?.stop() } catch (_: Throwable) {}
         try { player?.clearMediaItems() } catch (_: Throwable) {}
@@ -924,9 +1060,10 @@ class OpenWavePlaybackService : MediaSessionService() {
     override fun onDestroy() {
         DiagLog.i("playback", "service_onDestroy")
         active = null
+        endTransition("destroy")
         cancelFade(restore = false)
         handler.removeCallbacksAndMessages(null)
-        releaseVisualizer()
+        releaseVisualizer("destroy")
         releaseEffects()
         mediaSession?.release()
         mediaSession = null
@@ -947,6 +1084,7 @@ class OpenWavePlaybackService : MediaSessionService() {
             }
             when (commandName) {
                 "load" -> {
+                    endTransition("load")
                     cancelFade(restore = true)
                     generation = cmd.optLong("g", generation)
                     val url = cmd.optText("url")
@@ -967,14 +1105,17 @@ class OpenWavePlaybackService : MediaSessionService() {
                     if (play) exo.play() else exo.pause()
                 }
                 "play" -> {
+                    endTransition("play")
                     cancelFade(restore = true)
                     exo.play()
                 }
                 "pause" -> {
+                    endTransition("pause")
                     cancelFade(restore = true)
                     exo.pause()
                 }
                 "stop" -> {
+                    endTransition("stop")
                     cancelFade(restore = true)
                     exo.stop()
                     exo.clearMediaItems()
@@ -1010,7 +1151,11 @@ class OpenWavePlaybackService : MediaSessionService() {
                 }
                 "viz" -> {
                     visualizerWanted = cmd.optBoolean("on", false)
-                    if (visualizerWanted) startVisualizer() else releaseVisualizer()
+                    if (visualizerWanted && appForeground && player?.isPlaying == true) {
+                        startVisualizer()
+                    } else {
+                        releaseVisualizer(if (visualizerWanted) "inactive" else "user_off")
+                    }
                 }
                 "fade_cancel" -> cancelFade(restore = true)
                 "fade_pause" -> startFadePause(cmd.optDouble("secs", 4.0))
@@ -1116,8 +1261,8 @@ class OpenWavePlaybackService : MediaSessionService() {
         audioSessionId = sid
         initEffects()
         if (visualizerWanted) {
-            releaseVisualizer()
-            startVisualizer()
+            releaseVisualizer("audio_session")
+            if (appForeground && player?.isPlaying == true) startVisualizer()
         }
     }
 
@@ -1255,6 +1400,7 @@ class OpenWavePlaybackService : MediaSessionService() {
 
     private fun startVisualizer() {
         if (visualizer != null) return
+        if (!appForeground || !MainActivity.isForeground || player?.isPlaying != true) return
         val sid = when {
             audioSessionId > 0 -> audioSessionId
             else -> try { player?.audioSessionId ?: 0 } catch (_: Throwable) { 0 }
@@ -1303,16 +1449,43 @@ class OpenWavePlaybackService : MediaSessionService() {
             )
             v.enabled = true
             visualizer = v
+            DiagLog.i("playback", "visualizer_start sid=$sid")
         } catch (e: Throwable) {
             Log.w("OpenWave", "visualizer unavailable", e)
+            DiagLog.w("playback", "visualizer_failed ${e.javaClass.simpleName}: ${e.message}")
         }
     }
 
-    private fun releaseVisualizer() {
+    private fun releaseVisualizer(reason: String) {
         val v = visualizer ?: return
         visualizer = null
         try { v.enabled = false } catch (_: Throwable) {}
         try { v.release() } catch (_: Throwable) {}
+        DiagLog.i("playback", "visualizer_release reason=$reason")
+    }
+
+    /** Snapshot for bug reports: playback state, locks, visualizer and service status. */
+    fun stateSnapshot(): JSONObject {
+        val exo = player
+        val state = when (exo?.playbackState) {
+            Player.STATE_IDLE -> "idle"
+            Player.STATE_BUFFERING -> "buffering"
+            Player.STATE_READY -> "ready"
+            Player.STATE_ENDED -> "ended"
+            else -> "none"
+        }
+        return JSONObject()
+            .put("state", state)
+            .put("is_playing", exo?.isPlaying == true)
+            .put("play_when_ready", exo?.playWhenReady == true)
+            .put("media_items", exo?.mediaItemCount ?: 0)
+            .put("generation", generation)
+            .put("title", title)
+            .put("app_foreground", appForeground)
+            .put("visualizer", visualizer != null)
+            .put("visualizer_wanted", visualizerWanted)
+            .put("transition_wake_lock", transitionWakeLock?.isHeld == true)
+            .put("transition_wifi_lock", transitionWifiLock?.isHeld == true)
     }
 
     private fun emit(obj: JSONObject) {
@@ -1346,6 +1519,8 @@ class OpenWavePlaybackService : MediaSessionService() {
     }
 
     companion object {
+        private const val TRANSITION_TIMEOUT_MS = 45_000L
+
         @Volatile
         var active: OpenWavePlaybackService? = null
         private val pendingCommands = ArrayDeque<String>()

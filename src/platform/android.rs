@@ -7,12 +7,12 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
 use jni::sys::jlong;
 use jni::JNIEnv;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Notify};
 
 static HOST: Mutex<Option<GlobalRef>> = Mutex::new(None);
 static CONTEXT: Mutex<Option<GlobalRef>> = Mutex::new(None);
@@ -79,6 +79,33 @@ static NETWORK_SEQ: AtomicU64 = AtomicU64::new(0);
 static SERVICE_BLOCKED: AtomicBool = AtomicBool::new(false);
 /// Incremented on every `MainActivity.onResume` so the Rust watcher can retry a blocked start.
 static FOREGROUND_SEQ: AtomicU64 = AtomicU64::new(0);
+/// Activity resumed/visible state; background work/UI ticks must not run when false.
+static APP_FOREGROUND: AtomicBool = AtomicBool::new(true);
+/// Event wake-ups replace the old 4 Hz / 8 Hz polling loops on Android.
+static PC_EVENTS: OnceLock<Notify> = OnceLock::new();
+static NAV_EVENTS: OnceLock<Notify> = OnceLock::new();
+/// Notification action buttons (pause/cancel) pushed from Kotlin; drained on the Dioxus runtime.
+static DOWNLOAD_ACTIONS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+pub(crate) fn app_foreground() -> bool {
+    APP_FOREGROUND.load(Ordering::Relaxed)
+}
+
+pub(crate) fn notify_pc_event() {
+    PC_EVENTS.get_or_init(Notify::new).notify_one();
+}
+
+pub(crate) async fn wait_for_pc_event() {
+    PC_EVENTS.get_or_init(Notify::new).notified().await;
+}
+
+fn notify_nav_event() {
+    NAV_EVENTS.get_or_init(Notify::new).notify_one();
+}
+
+pub(crate) async fn wait_for_nav_event() {
+    NAV_EVENTS.get_or_init(Notify::new).notified().await;
+}
 
 pub(crate) fn network_snapshot() -> (NetworkState, u64) {
     let state = *NETWORK
@@ -136,6 +163,7 @@ pub extern "system" fn Java_dev_dioxus_main_OpenWaveBridge_nativeOnNetworkState(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = state;
     NETWORK_SEQ.fetch_add(1, Ordering::Relaxed);
+    notify_pc_event();
 }
 
 /// JNI: Kotlin `OpenWaveBridge.nativeOnDownloadServiceBlocked()`.
@@ -146,6 +174,7 @@ pub extern "system" fn Java_dev_dioxus_main_OpenWaveBridge_nativeOnDownloadServi
 ) {
     crate::logging::warn("android_bridge", "download_service_blocked_callback");
     SERVICE_BLOCKED.store(true, Ordering::Relaxed);
+    notify_pc_event();
 }
 
 /// JNI: Kotlin `OpenWaveBridge.nativeOnAppForeground()`.
@@ -155,7 +184,52 @@ pub extern "system" fn Java_dev_dioxus_main_OpenWaveBridge_nativeOnAppForeground
     _class: JClass,
 ) {
     crate::logging::debug("android_bridge", "app_foreground_callback");
+    APP_FOREGROUND.store(true, Ordering::Relaxed);
     FOREGROUND_SEQ.fetch_add(1, Ordering::Relaxed);
+    notify_pc_event();
+}
+
+/// Drain notification-button actions received from Kotlin since the last call.
+pub(crate) fn take_download_actions() -> Vec<String> {
+    std::mem::take(
+        &mut DOWNLOAD_ACTIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    )
+}
+
+/// JNI: Kotlin `OpenWaveBridge.nativeOnDownloadAction(action: String)` ("pause" | "cancel").
+#[no_mangle]
+pub extern "system" fn Java_dev_dioxus_main_OpenWaveBridge_nativeOnDownloadAction(
+    mut env: JNIEnv,
+    _class: JClass,
+    action: JString,
+) {
+    let Ok(text) = env.get_string(&action) else {
+        return;
+    };
+    let action: String = text.into();
+    crate::logging::info_data(
+        "android_bridge",
+        "download_notification_action",
+        serde_json::json!({ "action": action }),
+    );
+    DOWNLOAD_ACTIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(action);
+    notify_pc_event();
+}
+
+/// JNI: Kotlin `OpenWaveBridge.nativeOnAppBackground()`.
+#[no_mangle]
+pub extern "system" fn Java_dev_dioxus_main_OpenWaveBridge_nativeOnAppBackground(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    crate::logging::debug("android_bridge", "app_background_callback");
+    APP_FOREGROUND.store(false, Ordering::Relaxed);
+    notify_pc_event();
 }
 
 /// Match the Android status/navigation bars to the app theme (dark or light).
@@ -222,6 +296,7 @@ pub extern "system" fn Java_dev_dioxus_main_OpenWaveBridge_nativeOnKeyboardBack(
     _class: JClass,
 ) {
     KEYBOARD_BACKS.fetch_add(1, Ordering::Relaxed);
+    notify_nav_event();
 }
 
 /// JNI: Kotlin `OpenWaveBridge.nativeOnKeyboardHidden()` (IME inset went away: blur the field).
@@ -231,6 +306,7 @@ pub extern "system" fn Java_dev_dioxus_main_OpenWaveBridge_nativeOnKeyboardHidde
     _class: JClass,
 ) {
     KEYBOARD_BACKS.fetch_add(1, Ordering::Relaxed);
+    notify_nav_event();
 }
 
 /// JNI: Kotlin `OpenWaveBridge.nativeOnBackPressed()`.
@@ -240,6 +316,7 @@ pub extern "system" fn Java_dev_dioxus_main_OpenWaveBridge_nativeOnBackPressed(
     _class: JClass,
 ) {
     BACK_PRESSES.fetch_add(1, Ordering::Relaxed);
+    notify_nav_event();
 }
 
 /// JNI: Kotlin `OpenWaveBridge.nativeOnIntentText(text: String)`.
