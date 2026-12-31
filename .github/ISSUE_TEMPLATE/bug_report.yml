@@ -1,0 +1,90 @@
+name: Bug report
+description: Something does not work as expected in OpenWave for Android or the Windows Desktop Companion
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please do not include passwords, tokens, QR/sync links, keystore data or personal information.
+        For a security problem use the private advisory link instead of opening a public issue.
+
+        This repository is an independent Android fork of OpenWave. Bugs that exist only in the unchanged upstream desktop app should go to https://github.com/bebeyat/openwave/issues.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, what happened instead? Screenshots/video help.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Open Sync with PC\n2. Tap Connect to ...\n3. ..."
+  - type: dropdown
+    id: artifact
+    attributes:
+      label: Which build are you reporting on?
+      options:
+        - OpenWave Android — Beta (APK)
+        - OpenWave Windows Desktop Companion — Experimental Beta
+        - Both (sync / PC audio issue)
+        - Built from source
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and build reference
+      description: Settings → About shows the app version and build reference (for Desktop: Settings → About / release asset name)
+      placeholder: "0.2.8-beta.6 · be3371bfec01"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Phone model and Android version
+      placeholder: "Samsung Galaxy M22, Android 13"
+    validations:
+      required: true
+  - type: input
+    id: pc
+    attributes:
+      label: PC OS and Desktop Companion version (for sync / PC audio issues)
+      placeholder: "Windows 11 23H2, Desktop Companion 0.2.8-beta.6"
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install it?
+      options:
+        - Android first-beta bundle zip (APK)
+        - Standalone APK
+        - USB / ADB install script
+        - Windows Desktop Companion portable zip
+        - Built from source
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Playback / background service / lock screen
+        - Search, YouTube Music / playlist import
+        - Local files / library / playlists / backup
+        - Sync pairing, discovery or SAS confirmation
+        - PC audio downloads / queue
+        - Diagnostics, logs or bug report export
+        - UI, theme or localization
+        - Windows Desktop Companion
+        - Other
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed or did not include sync links/tokens, passwords, keystore data, device serials and personal data. The in-app bug report is attached or I understand how to export it from Settings → Diagnostics.
+          required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Attach the exported bug report (openwave-bug-*.txt) if available. Do not paste tokens or secrets.

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/agapovpavel387-code/openwave-android/security/advisories/new
+    about: Please report security problems privately, not as a public issue.
+  - name: Upstream OpenWave (original desktop project)
+    url: https://github.com/bebeyat/openwave
+    about: This is an independent Android fork. Report upstream desktop-only issues to the original project.
