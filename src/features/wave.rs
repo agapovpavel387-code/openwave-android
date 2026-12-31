@@ -122,6 +122,11 @@ fn WaveSheetBody() -> Element {
     let apply_mood = mood;
     let apply_energy = energy;
     let apply_familiarity = familiarity;
+    let apply_label = if apply_active {
+        t("wave.apply_now")
+    } else {
+        t("wave.start")
+    };
     let accent = mood().accent();
     rsx! {
         Dialog {
@@ -147,7 +152,7 @@ fn WaveSheetBody() -> Element {
                             wave::start(m, e, f);
                         }
                     },
-                    if apply_active { {t("wave.apply")} } else { {t("wave.start")} }
+                    {apply_label}
                 }
             }),
             div { class: "flex flex-col gap-5",
@@ -225,6 +230,10 @@ fn WaveSheetBody() -> Element {
                             }
                         }
                     }
+                }
+                div { class: "rounded-lg border border-line bg-surface-2 p-3",
+                    p { class: "text-xs font-semibold text-fg", {t("wave.how_title")} }
+                    p { class: "mt-1 text-xs leading-relaxed text-muted", {t("wave.how_text")} }
                 }
                 p { class: "text-xs text-muted", style: "color:{accent}; opacity:.95;", {t("wave.hint")} }
             }

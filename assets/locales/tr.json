@@ -967,5 +967,8 @@
   "wave.active": "Dalga açık · {mood}",
   "wave.hint": "Ruh hali tür ve anahtar kelimelere göre seçimi etkiler; beğeni ve atlamalar onu keskinleştirir.",
   "wave.need_track": "Önce bir şarkı başlatın",
-  "wave.error": "Şu anda dalga oluşturulamadı. Bağlantınızı kontrol edin veya yerel müzik ekleyin."
+  "wave.error": "Şu anda dalga oluşturulamadı. Bağlantınızı kontrol edin veya yerel müzik ekleyin.",
+  "wave.apply_now": "Switch wave",
+  "wave.how_title": "How Wave picks tracks",
+  "wave.how_text": "Wave first searches for tracks matching the selected mood and energy, then adds similar artists. Likes, history and More/Less like this reorder the pool. Selection uses metadata, not audio analysis. Changing the mood switches to a fresh wave right away."
 }

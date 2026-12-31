@@ -993,5 +993,8 @@
   "wave.active": "Wave is on · {mood}",
   "wave.hint": "Mood shapes selection with genres and keywords; likes and skips sharpen it over time.",
   "wave.need_track": "Play a track first",
-  "wave.error": "Could not build a wave right now. Check your connection or add local music."
+  "wave.error": "Could not build a wave right now. Check your connection or add local music.",
+  "wave.apply_now": "Switch wave",
+  "wave.how_title": "How Wave picks tracks",
+  "wave.how_text": "Wave first searches for tracks matching the selected mood and energy, then adds similar artists. Likes, history and More/Less like this reorder the pool. Selection uses metadata, not audio analysis. Changing the mood switches to a fresh wave right away."
 }

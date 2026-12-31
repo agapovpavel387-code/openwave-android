@@ -107,6 +107,25 @@ fn Surface(track: crate::model::Track) -> Element {
                         }
                     }
                 }
+                // Programmatic targets for the touch gesture layer (`assets/mobile_gestures.js`):
+                // horizontal swipes on the fullscreen page call previous/next without needing a
+                // Rust-side JS bridge.
+                button {
+                    r#type: "button",
+                    "data-ow-swipe-prev": "true",
+                    class: "ow-swipe-proxy",
+                    tabindex: "-1",
+                    "aria-hidden": "true",
+                    onclick: move |_| ctl::previous(),
+                }
+                button {
+                    r#type: "button",
+                    "data-ow-swipe-next": "true",
+                    class: "ow-swipe-proxy",
+                    tabindex: "-1",
+                    "aria-hidden": "true",
+                    onclick: move |_| ctl::next(),
+                }
             }
         };
     }

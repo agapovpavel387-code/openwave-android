@@ -34,7 +34,13 @@ pub const SCHEMA_VERSION: u32 = 1;
 const WAVE_MIN_AHEAD: usize = 5;
 const WAVE_BATCH: usize = 12;
 pub const MAX_FEEDBACK: usize = 400;
-const NETWORK_TIMEOUT: Duration = Duration::from_secs(8);
+/// Search and radio have independent budgets so a slow radio lookup never throws away tracks
+/// that the mood search already returned.
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(5);
+const RADIO_TIMEOUT: Duration = Duration::from_secs(4);
+const RADIO_SEEDS: usize = 2;
+const LOCAL_MATCH_LIMIT: usize = 48;
+const LOCAL_PERSONAL_LIMIT: usize = 24;
 const REFILL_RETRY_COOLDOWN: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -434,7 +440,7 @@ fn energy_fit(hay: &str, energy: u8) -> f64 {
     let lifted = (energy.min(100) as f64 / 100.0) - 0.5; // -0.5..0.5
     let high = keyword_hits(hay, ENERGY_HIGH).min(2) as f64;
     let low = keyword_hits(hay, ENERGY_LOW).min(2) as f64;
-    ((high - low) * 0.6 * lifted).clamp(-0.6, 0.6)
+    ((high - low) * 0.8 * lifted).clamp(-0.8, 0.8)
 }
 
 #[derive(Clone, Debug)]
@@ -544,12 +550,19 @@ pub fn rank_candidates(candidates: Vec<Track>, ctx: &RankContext, max: usize) ->
         }
         let hay = haystack(&track);
         let base = 1.0 - (idx as f64 / total) * 0.7;
-        let mood_hits = keyword_hits(&hay, ctx.mood.keywords()).min(3) as f64;
-        let mood_score = mood_hits * 0.22;
+        let mood_hits = keyword_hits(&hay, ctx.mood.keywords());
+        // Mood is the primary lever of Wave: a clear metadata match must beat catalog order,
+        // while a result returned by the mood search still gets a small discovery credit.
+        let mood_score = if mood_hits > 0 {
+            0.35 + mood_hits.min(3) as f64 * 0.45
+        } else {
+            0.0
+        };
         let known = ctx.known_ids.contains(track.id.as_str())
             || artist_names(&track).any(|a| ctx.known_artists.contains(&a));
         let familiarity = (ctx.familiarity.min(100) as f64 / 100.0) - 0.5;
-        let familiarity_score = familiarity * 1.4 * if known { 1.0 } else { -1.0 };
+        // Familiarity is a nudge, never stronger than the mood itself.
+        let familiarity_score = familiarity * 0.8 * if known { 1.0 } else { -1.0 };
         let energy_score = energy_fit(&hay, ctx.energy);
         let jitter_score = jitter(&track.id, ctx.salt) * 0.08;
         let score = base + mood_score + feedback + familiarity_score + energy_score + jitter_score;
@@ -590,66 +603,162 @@ pub fn library_candidates(lib: &Library) -> Vec<Track> {
     out
 }
 
-/// Seed ids for radio lookups: the current online track first, then recent/liked artists.
-pub fn seed_tracks(lib: &Library, current: Option<&Track>) -> Vec<Track> {
+/// Local-library candidates that match the selected mood/energy. When nothing matches, prefer
+/// liked/history tracks instead of dumping the whole local scan into the wave.
+pub fn mood_library_candidates(lib: &Library, mood: WaveMood, energy: u8) -> Vec<Track> {
+    let personal_ids: HashSet<&str> = lib
+        .liked
+        .iter()
+        .chain(lib.history.iter().map(|h| &h.track))
+        .map(|t| t.id.as_str())
+        .collect();
+    let mut seen = HashSet::new();
+    let mut matched = Vec::new();
+    let mut personal = Vec::new();
+    for t in lib
+        .local_files
+        .iter()
+        .chain(lib.liked.iter())
+        .chain(lib.history.iter().map(|h| &h.track))
+    {
+        if t.id.is_empty() || lib.is_remote_local(t.id.as_str()) || !seen.insert(t.id.to_string()) {
+            continue;
+        }
+        let hay = haystack(t);
+        let mood_match = keyword_hits(&hay, mood.keywords()) > 0;
+        let energy_match = energy_fit(&hay, energy).abs() > 0.05;
+        if mood_match || energy_match {
+            if matched.len() < LOCAL_MATCH_LIMIT {
+                matched.push(t.clone());
+            }
+        } else if personal_ids.contains(t.id.as_str()) && personal.len() < LOCAL_PERSONAL_LIMIT {
+            personal.push(t.clone());
+        }
+    }
+    if matched.is_empty() {
+        personal
+    } else {
+        matched
+    }
+}
+
+/// Radio seeds: the current wave track (for continuation/refill) first, then distinct artists
+/// from the mood search results. Excluded/queued and local ids are never used as seeds.
+fn radio_seed_ids(
+    search_tracks: &[Track],
+    current: Option<&Track>,
+    exclude: &HashSet<String>,
+) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen_ids = HashSet::new();
     let mut seen_artists = HashSet::new();
     if let Some(t) = current {
+        // The explicit current seed is allowed even though it is excluded as a candidate (refill
+        // continues the wave around the playing track; start/retune pass `None` instead).
         if !t.is_local() && seen_ids.insert(t.id.to_string()) {
-            out.push(t.clone());
+            out.push(t.id.to_string());
             if let Some(a) = lead_artist(t) {
                 seen_artists.insert(a);
             }
         }
     }
-    for t in lib
-        .history
-        .iter()
-        .map(|h| &h.track)
-        .chain(lib.liked.iter())
-    {
-        if t.is_local() || !seen_ids.insert(t.id.to_string()) {
+    for t in search_tracks {
+        if out.len() >= RADIO_SEEDS {
+            break;
+        }
+        if t.is_local() || exclude.contains(t.id.as_str()) || !seen_ids.insert(t.id.to_string()) {
             continue;
         }
         let key = lead_artist(t).unwrap_or_else(|| t.id.to_string());
         if seen_artists.insert(key) {
-            out.push(t.clone());
-        }
-        if out.len() >= 3 {
-            break;
+            out.push(t.id.to_string());
         }
     }
+    out.truncate(RADIO_SEEDS);
     out
 }
 
 async fn fetch_wave_batch(
-    seed_ids: Vec<String>,
     state: WaveState,
     lib: Arc<Library>,
+    radio_seed: Option<&Track>,
     exclude: HashSet<String>,
     salt: u64,
 ) -> Vec<Track> {
-    let ctx = RankContext::from_library(&lib, &state, exclude, salt);
+    let started = Instant::now();
+    let ctx = RankContext::from_library(&lib, &state, exclude.clone(), salt);
     let mut raw: Vec<Track> = Vec::new();
-    let _ = tokio::time::timeout(NETWORK_TIMEOUT, async {
-        for (i, seed) in seed_ids.iter().take(2).enumerate() {
-            if i > 0 {
-                tokio::time::sleep(Duration::from_millis(40)).await;
-            }
-            if let Ok(list) = api::radio(seed).await {
-                raw.extend(list);
+    let mut search_tracks: Vec<Track> = Vec::new();
+    let query = state.mood.search_query(state.energy);
+    match tokio::time::timeout(SEARCH_TIMEOUT, api::search(SearchKind::Track, &query)).await {
+        Ok(Ok(results)) => {
+            search_tracks = results.tracks;
+            raw.extend(search_tracks.iter().cloned());
+        }
+        Ok(Err(err)) => crate::logging::warn_data(
+            "wave",
+            "search_failed",
+            serde_json::json!({ "error": err.to_string() }),
+        ),
+        Err(_) => crate::logging::warn("wave", "search_timeout"),
+    }
+    let seeds = radio_seed_ids(&search_tracks, radio_seed, &exclude);
+    if !seeds.is_empty() {
+        let calls = seeds.iter().map(|id| {
+            let id = id.clone();
+            async move { tokio::time::timeout(RADIO_TIMEOUT, api::radio(&id)).await }
+        });
+        let results = futures_util::future::join_all(calls).await;
+        let mut failed = 0usize;
+        for result in results {
+            match result {
+                Ok(Ok(list)) => raw.extend(list),
+                _ => failed += 1,
             }
         }
-        if let Ok(results) =
-            api::search(SearchKind::Track, &state.mood.search_query(state.energy)).await
-        {
-            raw.extend(results.tracks);
+        if failed > 0 {
+            crate::logging::warn_data(
+                "wave",
+                "radio_failed",
+                serde_json::json!({ "failed": failed, "seeds": seeds.len() }),
+            );
         }
-    })
-    .await;
-    raw.extend(library_candidates(&lib));
-    rank_candidates(raw, &ctx, WAVE_BATCH)
+    }
+    // Local tracks are a fallback for when the catalog gave us nothing, never filler mixed into
+    // an online mood wave (PC-only placeholders and missing files must not leak into the queue).
+    let local = if raw.len() < 4 {
+        mood_library_candidates(&lib, state.mood, state.energy)
+    } else {
+        Vec::new()
+    };
+    let local_count = local.len();
+    raw.extend(local);
+    let candidates = raw.len();
+    let ranked = rank_candidates(raw, &ctx, WAVE_BATCH);
+    crate::logging::info_data(
+        "wave",
+        "fetch",
+        serde_json::json!({
+            "mood": state.mood.key(),
+            "energy": state.energy,
+            "search": search_tracks.len(),
+            "radio_seeds": seeds.len(),
+            "local": local_count,
+            "candidates": candidates,
+            "ranked": ranked.len(),
+            "elapsed_ms": started.elapsed().as_millis() as u64,
+        }),
+    );
+    super::shared::diag(&format!(
+        "wave_fetch mood={} search={} seeds={} local={} ranked={} elapsed_ms={}",
+        state.mood.key(),
+        search_tracks.len(),
+        seeds.len(),
+        local_count,
+        ranked.len(),
+        started.elapsed().as_millis()
+    ));
+    ranked
 }
 
 fn salt_for(session: u64, state: &WaveState) -> u64 {
@@ -674,7 +783,18 @@ fn set_active(active: bool, mood: WaveMood, energy: u8, familiarity: u8) {
     });
 }
 
-/// Start a new wave from the current track/liked history or a mood search. Replaces the queue.
+/// Replace the queue with a freshly built wave and start its first track. Must be called under
+/// `with_ops`. `play_now` deactivates Wave as for any external start, so take over immediately.
+fn adopt_fresh_wave(fresh: Vec<Track>, state: &WaveState) {
+    play_now(&fresh, 0);
+    SESSION.fetch_add(1, Ordering::SeqCst);
+    set_active(true, state.mood, state.energy, state.familiarity);
+    REFILLING.store(false, Ordering::SeqCst);
+    END_PENDING.store(false, Ordering::SeqCst);
+    *LAST_FAIL.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+}
+
+/// Start a new wave from the selected mood/energy/familiarity. Replaces the queue immediately.
 pub fn start(mood: WaveMood, energy: u8, familiarity: u8) {
     with_ops(|| {
         if view().busy {
@@ -688,45 +808,64 @@ pub fn start(mood: WaveMood, energy: u8, familiarity: u8) {
         set_view(state.mood, state.energy, state.familiarity, true);
         end_pending_clear();
         let ticket = play_request();
-        let salt = salt_for(SESSION.fetch_add(1, Ordering::SeqCst) + 1, &state);
+        let session = SESSION.fetch_add(1, Ordering::SeqCst) + 1;
+        let salt = salt_for(session, &state);
+        let exclude: HashSet<String> = current_track()
+            .map(|t| t.id.to_string())
+            .into_iter()
+            .collect();
+        crate::logging::info_data(
+            "wave",
+            "start",
+            serde_json::json!({
+                "mood": state.mood.key(),
+                "energy": state.energy,
+                "familiarity": state.familiarity,
+            }),
+        );
+        super::shared::diag(&format!(
+            "wave_start mood={} energy={} familiarity={}",
+            state.mood.key(),
+            state.energy,
+            state.familiarity
+        ));
         shared::spawn_player_task(async move {
             let lib = crate::store::library().get();
-            let current = current_track();
-            let seeds_tracks = seed_tracks(&lib, current.as_ref());
-            let seed_ids: Vec<String> = seeds_tracks.iter().map(|t| t.id.to_string()).collect();
-            let mut initial: Vec<Track> = Vec::new();
-            let mut exclude = HashSet::new();
-            if let Some(seed) = seeds_tracks.first() {
-                // Keep the current online seed first; if the seed came from history it starts the wave.
-                initial.push(seed.clone());
-                exclude.insert(seed.id.to_string());
-            }
-            let fresh = fetch_wave_batch(seed_ids, state.clone(), lib, exclude, salt).await;
+            let fresh = fetch_wave_batch(state.clone(), lib, None, exclude, salt).await;
             with_ops(|| {
-                if !is_latest_play(ticket) {
-                    set_busy(false);
+                if SESSION.load(Ordering::SeqCst) != session || !is_latest_play(ticket) {
                     return;
                 }
-                if fresh.is_empty() && initial.is_empty() {
+                if fresh.is_empty() {
                     set_busy(false);
+                    crate::logging::warn("wave", "empty_start");
+                    super::shared::diag("wave_error reason=empty_start");
                     toast_error(t("wave.error"));
                     return;
                 }
-                initial.extend(fresh);
-                play_now(&initial, 0);
-                // play_now calls wave::deactivate() for external starts; a new wave immediately takes over.
-                SESSION.fetch_add(1, Ordering::SeqCst);
-                set_active(true, state.mood, state.energy, state.familiarity);
-                REFILLING.store(false, Ordering::SeqCst);
-                END_PENDING.store(false, Ordering::SeqCst);
-                *LAST_FAIL.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                crate::logging::info_data(
+                    "wave",
+                    "play",
+                    serde_json::json!({
+                        "reason": "start",
+                        "track": fresh[0].id.as_str(),
+                        "count": fresh.len(),
+                    }),
+                );
+                super::shared::diag(&format!(
+                    "wave_play reason=start track={} count={}",
+                    fresh[0].id,
+                    fresh.len()
+                ));
+                adopt_fresh_wave(fresh, &state);
             });
         });
     });
 }
 
-/// Save new tuning values. When a wave is playing, rebuild only the upcoming tracks (the current
-/// song keeps playing). When no wave is active this just stores the preferences.
+/// Save new tuning values. When a wave is playing, rebuild it immediately from the new mood and
+/// start its first fresh track (the old song is replaced). When no wave is active this only
+/// stores the preferences for the next start.
 pub fn retune(mood: WaveMood, energy: u8, familiarity: u8) {
     with_ops(|| {
         let state = mutate_state(|s| {
@@ -734,63 +873,70 @@ pub fn retune(mood: WaveMood, energy: u8, familiarity: u8) {
             s.energy = energy.min(100);
             s.familiarity = familiarity.min(100);
         });
-        let busy = view().busy;
+        let view_now = view();
+        let (busy, active) = (view_now.busy, view_now.active);
         set_view(state.mood, state.energy, state.familiarity, busy);
-        if !view().active {
+        if !active || busy {
             return;
         }
-        if busy {
-            return;
-        }
-        let Some(current) = current_track() else {
-            return;
-        };
         set_busy(true);
         end_pending_clear();
+        let ticket = play_request();
         let session = SESSION.fetch_add(1, Ordering::SeqCst) + 1;
         REFILLING.store(false, Ordering::SeqCst);
         let salt = salt_for(session, &state);
+        let exclude: HashSet<String> = queue_snapshot()
+            .entries()
+            .iter()
+            .map(|e| e.track.id.to_string())
+            .collect();
+        crate::logging::info_data(
+            "wave",
+            "retune",
+            serde_json::json!({
+                "mood": state.mood.key(),
+                "energy": state.energy,
+                "familiarity": state.familiarity,
+            }),
+        );
+        super::shared::diag(&format!(
+            "wave_retune mood={} energy={} familiarity={}",
+            state.mood.key(),
+            state.energy,
+            state.familiarity
+        ));
         shared::spawn_player_task(async move {
             let lib = crate::store::library().get();
-            let seeds_tracks = seed_tracks(&lib, Some(&current));
-            let seed_ids: Vec<String> = seeds_tracks.iter().map(|t| t.id.to_string()).collect();
-            let mut exclude: HashSet<String> = with_ops(|| {
-                queue_snapshot()
-                    .entries()
-                    .iter()
-                    .map(|e| e.track.id.to_string())
-                    .collect()
-            });
-            exclude.insert(current.id.to_string());
-            let fresh = fetch_wave_batch(seed_ids, state.clone(), lib, exclude, salt).await;
+            let fresh = fetch_wave_batch(state.clone(), lib, None, exclude, salt).await;
             with_ops(|| {
-                if SESSION.load(Ordering::SeqCst) != session || !view().active {
-                    set_busy(false);
+                if SESSION.load(Ordering::SeqCst) != session || !is_latest_play(ticket) {
                     return;
                 }
                 if fresh.is_empty() {
                     set_busy(false);
+                    crate::logging::warn("wave", "empty_retune");
+                    super::shared::diag("wave_error reason=empty_retune");
                     toast_error(t("wave.error"));
                     return;
                 }
-                super::controller::replace_upcoming(&fresh);
-                let ended = with_core(|c| c.ended);
-                let active = status().is_active();
-                set_active(true, state.mood, state.energy, state.familiarity);
-                *LAST_FAIL.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-                // Retune while the old song had already ended (end-refill in flight or just failed):
-                // the fresh queue starts with its first new track instead of leaving Play dead or
-                // restarting the finished song.
-                if should_advance_after_retune(ended, active) {
-                    advance(false);
-                }
+                crate::logging::info_data(
+                    "wave",
+                    "play",
+                    serde_json::json!({
+                        "reason": "retune",
+                        "track": fresh[0].id.as_str(),
+                        "count": fresh.len(),
+                    }),
+                );
+                super::shared::diag(&format!(
+                    "wave_play reason=retune track={} count={}",
+                    fresh[0].id,
+                    fresh.len()
+                ));
+                adopt_fresh_wave(fresh, &state);
             });
         });
     });
-}
-
-fn should_advance_after_retune(ended: bool, active: bool) -> bool {
-    ended && !active
 }
 
 /// Thumbs-up for the current track in the selected mood.
@@ -872,8 +1018,6 @@ fn spawn_refill(auto_advance: bool) {
         shared::spawn_player_task(async move {
             let lib = crate::store::library().get();
             let current = current_track();
-            let seeds_tracks = seed_tracks(&lib, current.as_ref());
-            let seed_ids: Vec<String> = seeds_tracks.iter().map(|t| t.id.to_string()).collect();
             let exclude: HashSet<String> = with_ops(|| {
                 queue_snapshot()
                     .entries()
@@ -881,16 +1025,24 @@ fn spawn_refill(auto_advance: bool) {
                     .map(|e| e.track.id.to_string())
                     .collect()
             });
-            let fresh = fetch_wave_batch(seed_ids, state, lib, exclude, salt).await;
+            let fresh = fetch_wave_batch(state, lib, current.as_ref(), exclude, salt).await;
             with_ops(|| {
-                REFILLING.store(false, Ordering::SeqCst);
-                let should_advance = END_PENDING.swap(false, Ordering::SeqCst);
-                if SESSION.load(Ordering::SeqCst) != session || !view().active {
+                // A stale refill from an old wave/play must not clear the new session's flags.
+                if SESSION.load(Ordering::SeqCst) != session {
                     return;
                 }
+                REFILLING.store(false, Ordering::SeqCst);
+                if !view().active {
+                    return;
+                }
+                let should_advance = END_PENDING.swap(false, Ordering::SeqCst);
                 if fresh.is_empty() {
                     *LAST_FAIL.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                         Some(Instant::now());
+                    crate::logging::warn("wave", "empty_refill");
+                    super::shared::diag(&format!(
+                        "wave_refill added=0 auto={should_advance}"
+                    ));
                     if should_advance {
                         set_status(Status::Paused);
                         with_core(|c| c.ended = true);
@@ -900,9 +1052,18 @@ fn spawn_refill(auto_advance: bool) {
                     }
                     return;
                 }
+                let added = fresh.len();
                 let next = queue_snapshot().add_last(&fresh);
                 commit_queue(next);
                 *LAST_FAIL.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                crate::logging::info_data(
+                    "wave",
+                    "refill",
+                    serde_json::json!({ "added": added, "auto": should_advance }),
+                );
+                super::shared::diag(&format!(
+                    "wave_refill added={added} auto={should_advance}"
+                ));
                 if should_advance {
                     advance(false);
                 }
@@ -964,10 +1125,21 @@ mod tests {
     }
 
     #[test]
-    fn retune_advances_only_after_an_ended_queue() {
-        assert!(should_advance_after_retune(true, false));
-        assert!(!should_advance_after_retune(true, true));
-        assert!(!should_advance_after_retune(false, false));
+    fn mood_change_picks_different_tracks_from_the_same_pool() {
+        let input = vec![
+            track("generic", "A", "Random Track"),
+            track("calm", "B", "Calm Piano Sleep"),
+            track("energy", "C", "Energetic Dance Workout"),
+            track("sad", "D", "Sad Crying Ballad"),
+        ];
+        let calm = rank_candidates(input.clone(), &ctx(WaveMood::Calm, 50, 50), 4);
+        let energy = rank_candidates(input.clone(), &ctx(WaveMood::Energy, 100, 50), 4);
+        let sad = rank_candidates(input, &ctx(WaveMood::Sad, 50, 50), 4);
+        assert_eq!(calm[0].id, "calm");
+        assert_eq!(energy[0].id, "energy");
+        assert_eq!(sad[0].id, "sad");
+        assert_ne!(calm[0].id, energy[0].id);
+        assert_ne!(calm[0].id, sad[0].id);
     }
 
     #[test]
@@ -1104,30 +1276,49 @@ mod tests {
     }
 
     #[test]
-    fn seed_tracks_prefer_current_then_distinct_artists() {
+    fn mood_library_candidates_prefer_matches_and_fall_back_to_personal() {
         let mut lib = Library::default();
-        lib.history.push(HistoryEntry {
-            track: track("h1", "A", "One"),
-            played_at_ms: 10,
-            ..Default::default()
-        });
-        lib.history.push(HistoryEntry {
-            track: track("h2", "A", "Two"),
-            played_at_ms: 9,
-            ..Default::default()
-        });
-        lib.history.push(HistoryEntry {
-            track: track("h3", "B", "Three"),
-            played_at_ms: 8,
-            ..Default::default()
-        });
-        let current = track("cur", "C", "Current");
-        let seeds = seed_tracks(&lib, Some(&current));
-        let ids: Vec<&str> = seeds.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, ["cur", "h1", "h3"]);
-        let local = track("local-1", "", "Local");
-        let seeds = seed_tracks(&lib, Some(&local));
-        assert!(seeds.iter().all(|t| !t.is_local()));
+        lib.local_files
+            .push(track("local-calm", "A", "Calm Piano Sleep"));
+        lib.local_files.push(track("local-random", "B", "Random Song"));
+        lib.liked.push(track("liked-song", "C", "Liked Song"));
+        lib.local_files
+            .push(track("local-pc", "D", "Calm PC Placeholder"));
+        lib.remote_local.push("local-pc".into());
+        let matched = mood_library_candidates(&lib, WaveMood::Calm, 50);
+        let ids: Vec<&str> = matched.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["local-calm"]);
+
+        let mut personal = Library::default();
+        personal.local_files.push(track("local-random", "B", "Random"));
+        personal.liked.push(track("liked-song", "C", "Liked"));
+        let fallback = mood_library_candidates(&personal, WaveMood::Calm, 50);
+        let ids: Vec<&str> = fallback.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["liked-song"]);
+    }
+
+    #[test]
+    fn radio_seed_ids_use_current_then_distinct_mood_search_artists() {
+        let search = vec![
+            track("s1", "A", "One"),
+            track("s2", "A", "Two"),
+            track("local-1", "B", "Local"),
+            track("s3", "C", "Three"),
+        ];
+        let exclude = HashSet::new();
+        let current = track("cur", "D", "Current");
+        let seeds = radio_seed_ids(&search, Some(&current), &exclude);
+        assert_eq!(seeds, ["cur", "s1"]);
+
+        let local = track("local-2", "D", "Local");
+        let seeds = radio_seed_ids(&search, Some(&local), &exclude);
+        assert_eq!(seeds, ["s1", "s3"]);
+
+        let mut exclude = HashSet::new();
+        exclude.insert("cur".to_owned());
+        exclude.insert("s1".to_owned());
+        let seeds = radio_seed_ids(&search, Some(&current), &exclude);
+        assert_eq!(seeds, ["cur", "s2"]);
     }
 
     #[test]

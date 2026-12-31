@@ -5,6 +5,43 @@ the upstream OpenWave desktop changelog for the shared 0.2.7 baseline. The forma
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.9-beta.4] - 2026-12-31
+
+### Fixed (Wave — mood changes and selection)
+
+- **Changing the mood now changes the music immediately.** While Wave is active, the tuning
+  sheet's primary action is **Switch wave** (`wave.apply_now`): `wave::retune()` fetches a fresh
+  mood batch and calls `play_now` with its first track, replacing the old queue instead of
+  silently keeping the current song. When Wave is inactive the sheet still only saves
+  preferences. Repairing a stale refill from an old wave session can no longer clear the new
+  session's `REFILLING`/`END_PENDING` flags.
+- **Mood-first candidate pool:** `fetch_wave_batch` now starts with the mood/energy catalog search,
+  then uses two distinct artists from those results as radio seeds; continuing refills also use
+  the current Wave track as a radio seed. Local-library tracks are only appended when the catalog
+  returned fewer than four candidates, and PC-only `remote_local` placeholders are skipped.
+- **Stronger mood/energy ranking, weaker familiarity:** mood keyword score is now the primary
+  component (up to +1.7 with a match bonus) and dwells above familiarity (`±0.4`); energy
+  weighting is `±0.8`. The same candidate pool now yields different top tracks for calm, energy
+  and sad moods (unit test).
+- **Transparent UI and diagnostics:** the Wave sheet adds a "How Wave picks tracks" block
+  (metadata search, similar artists, likes/history/feedback, no audio analysis; mood change
+  switches immediately). Rust/Kotlin logs now include `wave_start`, `wave_fetch`,
+  `wave_play`, `wave_retune`, `wave_refill` and `wave_error` events.
+
+### Fixed (mobile touch gestures)
+
+- Rewrote `assets/mobile_gestures.js` as a touch state machine using `touchstart`, `touchmove`,
+  `touchend` and `touchcancel` (instead of relying only on `touchend`), with direction locking,
+  movement thresholds and capture-phase click suppression. `touch-action: none` on the dock and
+  fullscreen header prevents Android WebView from turning swipes into scroll/overscroll and
+  cancelling them; `.ow-m-fs-scroll` keeps `touch-action: pan-y` so lyrics still scroll.
+- Existing vertical gestures now work again: swipe up on the docked player opens fullscreen, swipe
+  down from the fullscreen header closes it. Added horizontal swipe left/right on the fullscreen
+  page for next/previous track via hidden proxy buttons (`data-ow-swipe-next` /
+  `data-ow-swipe-prev`); seek sliders and other sliders never start a gesture.
+- Version pair bumped to **0.2.9-beta.4 / 20904**; `cargo test --locked`: **326 passed, 0 failed,
+  2 ignored**.
+
 ## [0.2.9-beta.3] - 2026-12-31
 
 ### Fixed (T1/T2 — controller serialization and dead-UI fallback)

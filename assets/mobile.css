@@ -479,7 +479,37 @@
   opacity: 0.32;
 }
 
-/* The docked player opens the full song page on a tap anywhere on the title block. */
+/* The docked player opens the full song page on a tap anywhere on the title block. It also owns
+ * the swipe-up gesture, so the browser must not steal vertical drags into scroll/overscroll. */
+.ow-m-bar {
+  touch-action: none;
+  overscroll-behavior: none;
+}
+
 .ow-m-bar [role="button"] {
   -webkit-tap-highlight-color: transparent;
+}
+
+/* Gesture surfaces of the fullscreen player: header/close and horizontal track switching.
+ * `.ow-m-fs-scroll` keeps native vertical scrolling (lyrics) while horizontal drags reach JS. */
+.ow-m-fs [data-ow-fs-header] {
+  touch-action: none;
+}
+
+.ow-m-fs-scroll {
+  touch-action: pan-y;
+  overscroll-behavior-y: contain;
+}
+
+.ow-swipe-proxy {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
 }
