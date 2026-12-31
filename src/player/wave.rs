@@ -403,8 +403,8 @@ fn jitter(id: &str, salt: u64) -> f64 {
 
 const ENERGY_HIGH: &[&str] = &[
     "dance", "remix", "club", "party", "workout", "gym", "phonk", "bass", "hard", "rock", "metal",
-    "drum", "edm", "techno", "house", "upbeat", "fast", "energy", "drive", "speed", "club",
-    "dance", "бодр", "энерг", "танц", "рок",
+    "drum", "edm", "techno", "house", "upbeat", "fast", "energy", "drive", "speed", "бодр",
+    "энерг", "танц", "рок",
 ];
 const ENERGY_LOW: &[&str] = &[
     "acoustic", "piano", "ambient", "lofi", "lo-fi", "sleep", "calm", "soft", "ballad", "slow",
@@ -799,10 +799,10 @@ pub(super) fn ensure_ahead() {
     if QUEUE.peek().upcoming().len() >= WAVE_MIN_AHEAD {
         return;
     }
-    if let Some(at) = *LAST_FAIL
+    let last_fail = *LAST_FAIL
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-    {
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(at) = last_fail {
         if at.elapsed() < REFILL_RETRY_COOLDOWN {
             return;
         }

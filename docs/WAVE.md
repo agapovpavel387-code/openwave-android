@@ -51,7 +51,10 @@ therefore does not claim audio DSP mood detection. Candidates come from:
   and on feedback. Local files with title/artist metadata can be selected offline; there is no
   BPM/audio analysis yet.
 - Wave is an endless queue stored in normal queue state; if you replace the queue or start an
-  album/search track, Wave deactivates (saved preferences stay).
+  album/search track, Wave deactivates (saved preferences stay). A full app restart restores the
+  saved queue paused but starts Wave inactive on purpose (no automatic network refill after
+  restart); the selected mood/energy/familiarity and feedback remain loaded when you start Wave
+  again.
 - A background/lock-screen transition still depends on the playback engine's reliability; see the
   beta bug reports/roadmap.
 

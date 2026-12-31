@@ -20,7 +20,7 @@ for sync details see [SYNC_PROTOCOL.md](SYNC_PROTOCOL.md).
 | Sync | `src/sync/` (`protocol`, `client`, `host`, `media`, `discovery`, `merge`, `state`, `crypto`), `src/features/sync.rs` | Sync Protocol v1, QR/link, UDP discovery beacon on `41286`, SAS confirmation, AES-256-GCM/HKDF-SHA256, preview/backup/apply, PC-audio media server |
 | PC audio UI | `src/features/pc_downloads_ui.rs`, `src/pc_downloads/` | On-demand queue, resumable `.part`, Wi-Fi-only, pause/resume, batch relink |
 | Build scripts | `scripts/build-android-release.ps1`, `scripts/build-beta-bundle.ps1`, `scripts/package-desktop-portable.ps1`, `scripts/install-android.ps1/.cmd` | Repo-local Gradle init scripts, external signing material, deterministic beta bundle and Desktop companion zip |
-| Tests | `src/**` unit/contract tests | `cargo test --locked` runs the shared Rust logic on the desktop host (current tree: 316 passed, 2 ignored; beta.6 release reported 306) |
+| Tests | `src/**` unit/contract tests | `cargo test --locked` runs the shared Rust logic on the desktop host (current tree: 317 passed, 2 ignored; beta.6 release reported 306) |
 
 The desktop application remains the upstream OpenWave desktop UI/player/engine. The fork adds the
 sync host, discovery announcer, media server, configurable bind/public port environment variables
@@ -77,7 +77,7 @@ it is not self-updating (releases use `android-v*` pre-release tags, which the u
 
 ## Testing and verification status (0.2.8-beta.6)
 
-- `cargo test --locked`: **316 passed, 0 failed, 2 ignored** on the current public tree (including
+- `cargo test --locked`: **317 passed, 0 failed, 2 ignored** on the current public tree (including
   Wave tests added after the beta.6 release, which reported 306; 2 ignored are the upstream live
   online / remote tests; the remote smoke test requires an upstream checkout with
   `remote-worker/smoke.mjs`).

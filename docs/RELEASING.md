@@ -26,7 +26,7 @@ Repository: `agapovpavel387-code/openwave-android` (personal portfolio fork of
 ```powershell
 cd tools; npm ci; npm run css; cd ..
 git diff --exit-code assets/main.css
-cargo test --locked                      # expected: 316 passed, 0 failed, 2 ignored (current tree)
+cargo test --locked                      # expected: 317 passed, 0 failed, 2 ignored (current tree)
 node scripts/gen-notices.mjs --check     # rewrites THIRD_PARTY_NOTICES.md; commit if changed
 cargo build --release --locked           # Desktop companion executable
 ```
